@@ -6,7 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class EscalaRepository(context: Context) {
-    private val dbHelper = DatabaseHelper.getInstance(context)
+    private val appContext = context.applicationContext
+    private val dbHelper = DatabaseHelper.getInstance(appContext)
+    private val syncManager by lazy { com.aistudio.escala.sync.FirebaseSyncManager.getInstance(appContext) }
 
     suspend fun getIgrejas(): List<Igreja> = withContext(Dispatchers.IO) {
         dbHelper.listarIgrejas()
@@ -53,6 +55,14 @@ class EscalaRepository(context: Context) {
         dbHelper.listarTodosCoordenadores()
     }
 
+    suspend fun isTabelaCoordenadorVazia(): Boolean = withContext(Dispatchers.IO) {
+        dbHelper.isTabelaCoordenadorVazia()
+    }
+
+    suspend fun cadastrarPrimeiroAdmin(nome: String, chave: String): Boolean = withContext(Dispatchers.IO) {
+        dbHelper.salvarCoordenadorAcesso(nome, chave, isAdmin = true)
+    }
+
     suspend fun salvarCoordenadorAcesso(nome: String, chave: String, isAdmin: Boolean): Boolean = withContext(Dispatchers.IO) {
         dbHelper.salvarCoordenadorAcesso(nome, chave, isAdmin)
     }
@@ -88,5 +98,17 @@ class EscalaRepository(context: Context) {
 
     suspend fun importarEscala(resultado: ParsedEscala): ImportResult = withContext(Dispatchers.IO) {
         dbHelper.importarEscalaCompleta(resultado)
+    }
+
+    suspend fun publicarPeriodoParaNuvem(igrejaId: Long, referencia: String): com.aistudio.escala.sync.SyncResult {
+        return syncManager.publicarPeriodo(igrejaId, referencia)
+    }
+
+    suspend fun sincronizarPeriodosDaNuvem(igrejaId: Long? = null): com.aistudio.escala.sync.SyncResult {
+        return syncManager.baixarPeriodosNovos(igrejaId)
+    }
+
+    suspend fun obterVersaoLocalPeriodo(igrejaId: Long, referencia: String): Long = withContext(Dispatchers.IO) {
+        dbHelper.obterVersaoLocalPeriodo(igrejaId, referencia)
     }
 }

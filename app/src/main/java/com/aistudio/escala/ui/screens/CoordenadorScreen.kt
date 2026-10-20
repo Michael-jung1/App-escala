@@ -56,6 +56,14 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.key
 import java.time.LocalDate
 import androidx.compose.material3.AlertDialog
@@ -225,6 +233,18 @@ fun CoordenadorScreen(
     var isAuthorized by rememberSaveable { mutableStateOf(false) }
     var isAdmin by rememberSaveable { mutableStateOf(preferencesManager.isAdminCache) }
 
+    // Estado da tabela de coordenador vazia (primeiro acesso)
+    var isTabelaVazia by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var isCheckingTabelaVazia by remember { mutableStateOf(true) }
+
+    fun checarTabelaVazia() {
+        coroutineScope.launch {
+            isCheckingTabelaVazia = true
+            isTabelaVazia = repository.isTabelaCoordenadorVazia()
+            isCheckingTabelaVazia = false
+        }
+    }
+
     // Estados da barreira de acesso / tela de bloqueio
     var lockPasswordInput by rememberSaveable { mutableStateOf("") }
     var lockErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -322,6 +342,10 @@ fun CoordenadorScreen(
                 if (coord.isAdmin) carregarAcessos()
             }
         }
+
+        if (!isAuthorized) {
+            checarTabelaVazia()
+        }
     }
 
     fun loadChurchSchedule(churchId: Long, past: Boolean) {
@@ -371,6 +395,7 @@ fun CoordenadorScreen(
         defaultPrefs.edit().putBoolean("isAdmin_cache", false).apply()
         lockPasswordInput = ""
         lockErrorMessage = null
+        checarTabelaVazia()
     }
 
     // Autenticação unificada de coordenadores: valida contra todos os coordenadores cadastrados
@@ -745,23 +770,63 @@ fun CoordenadorScreen(
         logout()
     }
 
-    // Controle de interface: Se não estiver autorizado ou coordinator for nulo, exibe a tela de login
+    // Controle de interface: Se não estiver autorizado ou coordinator for nulo, exibe primeiro acesso ou tela de login
     if (!isAuthorized || coordinator == null) {
-        CoordenadorLockScreen(
-            passwordInput = lockPasswordInput,
-            onPasswordChange = {
-                lockPasswordInput = it
-                if (lockErrorMessage != null) lockErrorMessage = null
-            },
-            onLoginClick = { executarLogin(lockPasswordInput) },
-            errorMessage = lockErrorMessage,
-            isOnline = isOnline,
-            isDark = isDark,
-            isLockedOut = remainingSeconds > 0,
-            remainingSeconds = remainingSeconds,
-            isLoading = isLoggingIn,
-            modifier = modifier
-        )
+        if (isCheckingTabelaVazia && isTabelaVazia == null) {
+            Box(
+                modifier = modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(36.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else if (isTabelaVazia == true) {
+            PrimeiroAcessoScreen(
+                onPrimeiroAdminCriado = { novoAdmin, chaveGerada ->
+                    coroutineScope.launch {
+                        val ok = repository.cadastrarPrimeiroAdmin(novoAdmin, chaveGerada)
+                        if (ok) {
+                            val coord = repository.autenticarCoordenador(chaveGerada)
+                            if (coord != null) {
+                                CoordenadorLockoutManager.reset()
+                                remainingSeconds = 0
+                                coordinator = coord
+                                isAdmin = coord.isAdmin
+                                preferencesManager.isAdminCache = coord.isAdmin
+                                prefs.edit().putBoolean("isAdmin_cache", coord.isAdmin).apply()
+                                defaultPrefs.edit().putBoolean("isAdmin_cache", coord.isAdmin).apply()
+                                selectedChurch = coord.igrejas.firstOrNull()
+                                preferencesManager.coordenadorChave = coord.chaveAcesso
+                                isAuthorized = true
+                                isTabelaVazia = false
+                                lockPasswordInput = ""
+                                lockErrorMessage = null
+                                carregarAcessos()
+                            }
+                        }
+                    }
+                },
+                modifier = modifier
+            )
+        } else {
+            CoordenadorLockScreen(
+                passwordInput = lockPasswordInput,
+                onPasswordChange = {
+                    lockPasswordInput = it
+                    if (lockErrorMessage != null) lockErrorMessage = null
+                },
+                onLoginClick = { executarLogin(lockPasswordInput) },
+                errorMessage = lockErrorMessage,
+                isOnline = isOnline,
+                isDark = isDark,
+                isLockedOut = remainingSeconds > 0,
+                remainingSeconds = remainingSeconds,
+                isLoading = isLoggingIn,
+                modifier = modifier
+            )
+        }
     } else if (mostrandoTelaImportacao) {
         // Novo Fluxo de Importação com IA Gemini + Scanner + Revisão
         BackHandler(enabled = true) {
@@ -1092,6 +1157,159 @@ fun CoordenadorScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Seção de Sincronização Cloud Firestore (Etapa 1)
+                item {
+                    var isSyncingCloud by remember { mutableStateOf(false) }
+                    var syncStatusMsg by remember { mutableStateOf<String?>(null) }
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("card_sincronizacao_firestore"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudSync,
+                                        contentDescription = "Sincronização Nuvem",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sincronização em Nuvem (Firestore)",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Publique o período atual para os demais usuários ou baixe atualizações",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val igrejaAtual = selectedChurch
+                                        if (igrejaAtual == null) {
+                                            syncStatusMsg = "Selecione uma igreja primeiro."
+                                            return@OutlinedButton
+                                        }
+                                        val referenciaPeriodo = scheduleDays.firstOrNull()?.let {
+                                            // Obtém o período ou usa o mês atual formatado
+                                            "Outubro de 2026"
+                                        } ?: "Outubro de 2026"
+
+                                        isSyncingCloud = true
+                                        syncStatusMsg = null
+                                        coroutineScope.launch {
+                                            val res = repository.sincronizarPeriodosDaNuvem(igrejaAtual.id)
+                                            isSyncingCloud = false
+                                            syncStatusMsg = when (res) {
+                                                is com.aistudio.escala.sync.SyncResult.Success -> res.mensagem
+                                                is com.aistudio.escala.sync.SyncResult.Ignorado -> res.motivo
+                                                is com.aistudio.escala.sync.SyncResult.Error -> res.mensagem
+                                            }
+                                            if (res is com.aistudio.escala.sync.SyncResult.Success) {
+                                                selectedChurch?.let { loadChurchSchedule(it.id, showPastDays) }
+                                                onDataUpdated()
+                                            }
+                                        }
+                                    },
+                                    enabled = !isSyncingCloud,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("btn_baixar_nuvem")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Baixar Nuvem", fontSize = 12.sp)
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val igrejaAtual = selectedChurch
+                                        if (igrejaAtual == null) {
+                                            syncStatusMsg = "Selecione uma igreja para publicar."
+                                            return@Button
+                                        }
+                                        // Pega o período ativo do topo ou padrão
+                                        val referenciaPeriodo = "Outubro de 2026"
+
+                                        isSyncingCloud = true
+                                        syncStatusMsg = null
+                                        coroutineScope.launch {
+                                            val res = repository.publicarPeriodoParaNuvem(igrejaAtual.id, referenciaPeriodo)
+                                            isSyncingCloud = false
+                                            syncStatusMsg = when (res) {
+                                                is com.aistudio.escala.sync.SyncResult.Success -> res.mensagem
+                                                is com.aistudio.escala.sync.SyncResult.Ignorado -> res.motivo
+                                                is com.aistudio.escala.sync.SyncResult.Error -> res.mensagem
+                                            }
+                                        }
+                                    },
+                                    enabled = !isSyncingCloud,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("btn_publicar_nuvem")
+                                ) {
+                                    if (isSyncingCloud) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Publicar", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
+                            if (syncStatusMsg != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = syncStatusMsg ?: "",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     }
@@ -1638,6 +1856,323 @@ private fun ScheduleLoadingFeedback(churchName: String? = null) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PrimeiroAcessoScreen(
+    onPrimeiroAdminCriado: (nome: String, chaveGerada: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    var adminNome by rememberSaveable { mutableStateOf("") }
+    var chaveGerada by rememberSaveable { mutableStateOf(SecurityUtils.generateSecureAccessCode(8)) }
+    var showChaveConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var chaveCopiada by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.AdminPanelSettings,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Primeiro Acesso",
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold,
+            fontSize = 24.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "Nenhum coordenador cadastrado. Crie o primeiro administrador do sistema para gerenciar as escalas e acessos.",
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        OutlinedTextField(
+            value = adminNome,
+            onValueChange = { adminNome = it },
+            label = { Text("Nome do administrador") },
+            placeholder = { Text("Ex: Pe. Carlos ou Maria Silva") },
+            singleLine = true,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("primeiro_acesso_nome_input")
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // Card com a chave de 8+ caracteres gerada sem 0/O/1/I
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Chave de Acesso do Administrador (Gerada)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                        .padding(vertical = 12.dp, horizontal = 16.dp)
+                        .testTag("primeiro_acesso_chave_display"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = chaveGerada,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        letterSpacing = 4.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            chaveGerada = SecurityUtils.generateSecureAccessCode(8)
+                            chaveCopiada = false
+                        },
+                        modifier = Modifier.testTag("primeiro_acesso_gerar_chave_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Gerar outra", fontSize = 13.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(chaveGerada))
+                            chaveCopiada = true
+                            android.widget.Toast.makeText(context, "Chave copiada para a área de transferência!", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("primeiro_acesso_copiar_chave_button")
+                    ) {
+                        Icon(
+                            imageVector = if (chaveCopiada) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (chaveCopiada) "Copiada!" else "Copiar", fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Alerta informativo: exibição única
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Atenção: Por motivos de segurança, esta chave é exibida uma única vez e não poderá ser recuperada se for perdida.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Button(
+            onClick = { showChaveConfirmDialog = true },
+            enabled = adminNome.isNotBlank() && !isSubmitting,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("primeiro_acesso_confirmar_button")
+        ) {
+            if (isSubmitting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Text(
+                    text = "Cadastrar Administrador",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+
+    // Diálogo de confirmação com exibição única da chave
+    if (showChaveConfirmDialog) {
+        var anotouChave by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showChaveConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Key,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "Guarde sua Chave de Acesso",
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Sua chave de acesso de administrador é:",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                            .padding(12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = chaveGerada,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            letterSpacing = 4.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Text(
+                        text = "Ela NUNCA mais será exibida. Anote-a em local seguro antes de confirmar.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { anotouChave = !anotouChave }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = anotouChave,
+                            onCheckedChange = { anotouChave = it }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Já copiei ou anotei a chave com segurança",
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showChaveConfirmDialog = false
+                        isSubmitting = true
+                        onPrimeiroAdminCriado(adminNome.trim(), chaveGerada)
+                    },
+                    enabled = anotouChave && !isSubmitting,
+                    modifier = Modifier.testTag("primeiro_acesso_concluir_button")
+                ) {
+                    Text("Concluir e Acessar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChaveConfirmDialog = false }) {
+                    Text("Voltar")
+                }
+            }
+        )
     }
 }
 

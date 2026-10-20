@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper: Verifica se o chamador possui sessão de autenticação ativa (incluindo Auth Anônima)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper: Verifica se o chamador é um coordenador ativo cadastrado
+    // Identificação por UID criptográfico do Firebase Auth, sem expor ou trafegar a chave de acesso local
+    function isCoordenador() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/coordenadores_autorizados/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/coordenadores_autorizados/$(request.auth.uid)).data.ativo == true;
+    }
+
+    // Validação de esquema para o documento do período
+    function isValidPeriodo(data) {
+      return data.igrejaId is number &&
+             data.igrejaNome is string && data.igrejaNome.size() > 0 && data.igrejaNome.size() <= 150 &&
+             data.referencia is string && data.referencia.size() > 0 && data.referencia.size() <= 80 &&
+             data.mesAno is string && data.mesAno.size() >= 7 && data.mesAno.size() <= 10 &&
+             data.versao is number && data.versao > 0 &&
+             data.publicadoPorUid is string && data.publicadoPorUid == request.auth.uid &&
+             data.postos is list;
+    }
+
+    // Coleção de períodos publicados: periodos/{igrejaId_yyyy-MM}
+    match /periodos/{periodoId} {
+      // Leitura aberta para servidores e fiéis com Firebase Auth Anônima + App Check
+      allow read: if isAuthenticated();
+
+      // Publicação de novo período: restrito a coordenador autorizado
+      allow create: if isCoordenador() && isValidPeriodo(request.resource.data);
+
+      // Atualização de período: restrito a coordenador autorizado, aplicando regra "a última publicação vence"
+      // (nova versão com timestamp maior ou igual impede que alterações antigas sobrescrevam as mais recentes)
+      allow update: if isCoordenador() &&
+                       isValidPeriodo(request.resource.data) &&
+                       request.resource.data.versao >= resource.data.versao;
+
+      // Exclusão restrita a coordenadores
+      allow delete: if isCoordenador();
+    }
+
+    // Coleção de coordenadores autorizados (gerenciada via Console do Firebase ou Admin SDK)
+    match /coordenadores_autorizados/{uid} {
+      // O usuário pode ler apenas seu próprio documento para checagem de permissão
+      allow read: if isAuthenticated() && request.auth.uid == uid;
+      // Escrita restrita a regras de console / backend administrativo
+      allow write: if false;
+    }
+  }
+}
