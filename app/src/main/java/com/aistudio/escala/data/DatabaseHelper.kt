@@ -5,6 +5,9 @@ import android.content.Context
 import android.util.Log
 import com.aistudio.escala.util.DateUtils
 import com.aistudio.escala.util.SearchUtils
+import com.aistudio.escala.sync.EscalacaoSync
+import com.aistudio.escala.sync.PeriodoSync
+import com.aistudio.escala.sync.PostoSync
 import com.aistudio.escala.util.SecurityUtils
 import net.sqlcipher.database.SQLiteDatabase
 import net.sqlcipher.database.SQLiteOpenHelper
@@ -165,6 +168,7 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
     override fun onCreate(db: SQLiteDatabase) {
         // Database is copied from pre-populated asset
         garantirColunaIsAdmin(db)
+        garantirColunaVersaoSync(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -172,11 +176,13 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         if (oldVersion < 2) {
             garantirColunaIsAdmin(db)
         }
+        garantirColunaVersaoSync(db)
     }
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         garantirColunaIsAdmin(db)
+        garantirColunaVersaoSync(db)
         garantirMigracaoHashes(db)
     }
 
@@ -199,7 +205,7 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
                     put("chave_acesso", hashed)
                 }
                 db.update("coordenador", cv, "id = ?", arrayOf(id.toString()))
-                Log.d(TAG, "Chave do coordenador id=$id migrada para hash SHA-256 com sucesso.")
+                Log.d(TAG, "Chave do coordenador id=$id migrada para hash PBKDF2 com sucesso.")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao migrar hashes de coordenadores", e)
@@ -225,6 +231,28 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
             }
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao garantir coluna is_admin", e)
+        }
+    }
+
+    private fun garantirColunaVersaoSync(db: SQLiteDatabase) {
+        try {
+            var columnExists = false
+            val cursor = db.rawQuery("PRAGMA table_info(periodo_escala)", null)
+            cursor.use { c ->
+                while (c.moveToNext()) {
+                    val colName = c.getString(1)
+                    if (colName.equals("versao_sync", ignoreCase = true)) {
+                        columnExists = true
+                        break
+                    }
+                }
+            }
+            if (!columnExists) {
+                db.execSQL("ALTER TABLE periodo_escala ADD COLUMN versao_sync INTEGER DEFAULT 0")
+                Log.d(TAG, "Coluna versao_sync adicionada com sucesso à tabela periodo_escala.")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao garantir coluna versao_sync", e)
         }
     }
 
@@ -472,28 +500,31 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
                 val chaveArmazenada = c.getString(2) ?: ""
                 val isAdmin = if (c.isNull(3)) false else c.getInt(3) == 1
 
+                var rehashGerado: String? = null
                 val isMatch = if (SecurityUtils.isHash(chaveLimpa)) {
                     // Login automático com hash salvo: compara o hash com as chaves ou hashes do banco via SecurityUtils.verifyAccessCode
                     chaveLimpa == chaveArmazenada ||
                     SecurityUtils.verifyAccessCode(chaveArmazenada, chaveLimpa) ||
                     SecurityUtils.verifyAccessCode(chaveLimpa, chaveArmazenada)
                 } else {
-                    SecurityUtils.verifyAccessCode(chaveLimpa.uppercase(), chaveArmazenada)
+                    SecurityUtils.verifyAccessCode(chaveLimpa.uppercase(), chaveArmazenada) { novoHash ->
+                        rehashGerado = novoHash
+                    }
                 }
 
                 if (isMatch) {
-                    val hashFinal = if (SecurityUtils.isHash(chaveArmazenada)) {
-                        chaveArmazenada
-                    } else if (SecurityUtils.isHash(chaveLimpa)) {
-                        chaveLimpa
-                    } else {
-                        SecurityUtils.hashAccessCode(chaveLimpa.uppercase())
+                    val hashFinal = when {
+                        rehashGerado != null -> rehashGerado!!
+                        SecurityUtils.isLatestHash(chaveArmazenada) -> chaveArmazenada
+                        !SecurityUtils.isHash(chaveLimpa) -> SecurityUtils.hashAccessCode(chaveLimpa.uppercase())
+                        else -> chaveArmazenada
                     }
 
-                    // Migra chave em texto puro para hash se ainda não foi migrada
-                    if (!SecurityUtils.isHash(chaveArmazenada)) {
+                    // Se a chave no banco precisa de rehash (ex: texto puro ou sha256 antigo), atualiza para PBKDF2
+                    if (rehashGerado != null || SecurityUtils.needsRehash(chaveArmazenada)) {
                         val cv = ContentValues().apply { put("chave_acesso", hashFinal) }
                         writableDatabase.update("coordenador", cv, "id = ?", arrayOf(id.toString()))
+                        Log.d(TAG, "Chave do coordenador id=$id re-hasheada para PBKDF2 com sucesso no login.")
                     }
 
                     // Obter igrejas associadas
@@ -561,6 +592,22 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
             Log.e(TAG, "Erro ao obter hash da senha do coordenador", e)
         }
         return hashChave
+    }
+
+    /**
+     * Verifica se a tabela coordenador está vazia para acionamento do fluxo de primeiro acesso.
+     */
+    fun isTabelaCoordenadorVazia(): Boolean {
+        val db = readableDatabase
+        return try {
+            val cursor = db.rawQuery("SELECT COUNT(*) FROM coordenador", null)
+            cursor.use { c ->
+                if (c.moveToFirst()) c.getInt(0) == 0 else true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao verificar se tabela coordenador está vazia", e)
+            true
+        }
     }
 
     fun listarTodosCoordenadores(): List<Coordenador> {
@@ -1037,5 +1084,165 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         } finally {
             db.endTransaction()
         }
+    }
+
+    /**
+     * Retorna a versão de sincronização do período armazenada no SQLite local.
+     */
+    fun obterVersaoLocalPeriodo(igrejaId: Long, referencia: String): Long {
+        val db = readableDatabase
+        val refLimpa = sanitizeInput(referencia, MAX_PERIODO_LENGTH)
+        return try {
+            val cursor = db.rawQuery(
+                "SELECT COALESCE(versao_sync, 0) FROM periodo_escala WHERE igreja_id = ? AND referencia = ?",
+                arrayOf(igrejaId.toString(), refLimpa)
+            )
+            cursor.use { c ->
+                if (c.moveToFirst()) c.getLong(0) else 0L
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao obter versão local do período $referencia para igreja $igrejaId", e)
+            0L
+        }
+    }
+
+    /**
+     * Atualiza a versão de sincronização do período no SQLite local.
+     */
+    fun atualizarVersaoSyncPeriodo(igrejaId: Long, referencia: String, versao: Long): Boolean {
+        val db = writableDatabase
+        val refLimpa = sanitizeInput(referencia, MAX_PERIODO_LENGTH)
+        return try {
+            val cv = ContentValues().apply {
+                put("versao_sync", versao)
+            }
+            val rows = db.update(
+                "periodo_escala",
+                cv,
+                "igreja_id = ? AND referencia = ?",
+                arrayOf(igrejaId.toString(), refLimpa)
+            )
+            rows > 0
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao atualizar versão sync do período $referencia", e)
+            false
+        }
+    }
+
+    /**
+     * Extrai os dados completos de um período no SQLite local estruturados para publicação no Firestore.
+     */
+    fun obterPeriodoParaPublicacao(
+        igrejaId: Long,
+        referencia: String,
+        novoTimestampVersao: Long,
+        publicadoPorUid: String
+    ): PeriodoSync? {
+        val db = readableDatabase
+        val refLimpa = sanitizeInput(referencia, MAX_PERIODO_LENGTH)
+
+        // 1. Consulta dados da igreja
+        var igrejaNome = ""
+        var tituloEscala: String? = null
+        var coordenadoresIgreja: String? = null
+
+        val cursorIgreja = db.rawQuery(
+            "SELECT nome, titulo_escala, coordenadores FROM igreja WHERE id = ?",
+            arrayOf(igrejaId.toString())
+        )
+        cursorIgreja.use { c ->
+            if (c.moveToFirst()) {
+                igrejaNome = c.getString(0) ?: ""
+                tituloEscala = if (c.isNull(1)) null else c.getString(1)
+                coordenadoresIgreja = if (c.isNull(2)) null else c.getString(2)
+            } else {
+                return null
+            }
+        }
+
+        // 2. Consulta dados do periodo_escala
+        var periodoId: Long = -1
+        var arquivoOrigem: String? = null
+
+        val cursorPeriodo = db.rawQuery(
+            "SELECT id, arquivo_origem FROM periodo_escala WHERE igreja_id = ? AND referencia = ?",
+            arrayOf(igrejaId.toString(), refLimpa)
+        )
+        cursorPeriodo.use { cp ->
+            if (cp.moveToFirst()) {
+                periodoId = cp.getLong(0)
+                arquivoOrigem = if (cp.isNull(1)) null else cp.getString(1)
+            } else {
+                return null
+            }
+        }
+
+        // 3. Consulta postos e escalações
+        val cursorPostos = db.rawQuery(
+            "SELECT id, funcao, ordem_na_planilha FROM posto WHERE periodo_escala_id = ? ORDER BY ordem_na_planilha ASC",
+            arrayOf(periodoId.toString())
+        )
+
+        val listaPostosSync = mutableListOf<PostoSync>()
+
+        cursorPostos.use { cp ->
+            while (cp.moveToNext()) {
+                val postoId = cp.getLong(0)
+                val funcao = cp.getString(1) ?: ""
+                val ordem = cp.getInt(2)
+
+                val cursorEscalacoes = db.rawQuery(
+                    "SELECT data_servico, pessoa_nome FROM escalacao WHERE posto_id = ? ORDER BY id ASC",
+                    arrayOf(postoId.toString())
+                )
+                val listaEscalacoesSync = mutableListOf<EscalacaoSync>()
+                cursorEscalacoes.use { ce ->
+                    while (ce.moveToNext()) {
+                        val dataServico = ce.getString(0) ?: ""
+                        val pessoaNome = ce.getString(1) ?: ""
+                        listaEscalacoesSync.add(EscalacaoSync(data = dataServico, pessoa = pessoaNome))
+                    }
+                }
+
+                listaPostosSync.add(
+                    PostoSync(
+                        funcao = funcao,
+                        ordem = ordem,
+                        escalacoes = listaEscalacoesSync
+                    )
+                )
+            }
+        }
+
+        val mesAno = PeriodoSync.formatarMesAno(refLimpa)
+        val docId = PeriodoSync.gerarDocumentId(igrejaId, mesAno)
+
+        return PeriodoSync(
+            id = docId,
+            igrejaId = igrejaId,
+            igrejaNome = igrejaNome,
+            referencia = refLimpa,
+            mesAno = mesAno,
+            titulo = tituloEscala,
+            coordenadores = coordenadoresIgreja,
+            arquivoOrigem = arquivoOrigem,
+            versao = novoTimestampVersao,
+            publicadoPorUid = publicadoPorUid,
+            publicadoEm = null, // @ServerTimestamp gerado pelo Firestore
+            postos = listaPostosSync
+        )
+    }
+
+    /**
+     * Grava um período baixado do Firestore no SQLite local, garantindo consistência atômica
+     * e atualizando o campo 'versao_sync'.
+     */
+    fun gravarPeriodoSincronizado(periodo: PeriodoSync): ImportResult {
+        val parsed = periodo.toParsedEscala()
+        val resultado = importarEscalaCompleta(parsed)
+        if (resultado is ImportResult.Success) {
+            atualizarVersaoSyncPeriodo(periodo.igrejaId, periodo.referencia, periodo.versao)
+        }
+        return resultado
     }
 }

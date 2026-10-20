@@ -23,9 +23,32 @@ class SecurityAndValidationTest {
         val hash1 = SecurityUtils.hashAccessCode(code)
         val hash2 = SecurityUtils.hashAccessCode(code)
 
-        assertTrue("Hash 1 deve iniciar com sha256:", hash1.startsWith("sha256:"))
-        assertTrue("Hash 2 deve iniciar com sha256:", hash2.startsWith("sha256:"))
+        assertTrue("Hash 1 deve iniciar com pbkdf2:", hash1.startsWith("pbkdf2:"))
+        assertTrue("Hash 2 deve iniciar com pbkdf2:", hash2.startsWith("pbkdf2:"))
         assertNotEquals("Dois hashes do mesmo código devem ser diferentes devido ao salt aleatório", hash1, hash2)
+    }
+
+    @Test
+    fun testHashAccessCode_pbkdf2FormatAndParameters() {
+        val code = "COORD2026"
+        val hash = SecurityUtils.hashAccessCode(code)
+
+        assertTrue("Hash deve iniciar com prefixo pbkdf2:", hash.startsWith(SecurityUtils.PREFIX_PBKDF2))
+        val parts = hash.removePrefix(SecurityUtils.PREFIX_PBKDF2).split(":")
+        assertEquals("Formato deve conter iterações, salt e digest", 3, parts.size)
+
+        val iterations = parts[0].toIntOrNull()
+        assertTrue("Número de iterações deve ser >= 210.000", (iterations ?: 0) >= 210000)
+
+        val saltBytes = java.util.Base64.getDecoder().decode(parts[1])
+        assertEquals("Salt deve ter exatamente 16 bytes", 16, saltBytes.size)
+
+        val digestBytes = java.util.Base64.getDecoder().decode(parts[2])
+        assertEquals("Digest PBKDF2 deve ter 256 bits (32 bytes)", 32, digestBytes.size)
+
+        assertTrue("Deve ser reconhecido como hash válido", SecurityUtils.isHash(hash))
+        assertTrue("Deve ser reconhecido como formato mais recente", SecurityUtils.isLatestHash(hash))
+        assertFalse("Não deve precisar de rehash", SecurityUtils.needsRehash(hash))
     }
 
     @Test
@@ -37,6 +60,81 @@ class SecurityAndValidationTest {
         assertTrue("Código correto em minúsculas deve ser aceito", SecurityUtils.verifyAccessCode("jfylqp", hash))
         assertFalse("Código errado deve ser rejeitado", SecurityUtils.verifyAccessCode("ERRADO123", hash))
         assertFalse("Código em branco deve ser rejeitado", SecurityUtils.verifyAccessCode("", hash))
+    }
+
+    @Test
+    fun testVerifyAccessCode_backwardCompatibility_sha256Legacy() {
+        val code = "JFYLQP"
+        val legacyHash = SecurityUtils.hashLegacySha256(code)
+
+        assertTrue("Hash legado deve iniciar com sha256:", legacyHash.startsWith("sha256:"))
+        assertTrue("Deve ser reconhecido como hash", SecurityUtils.isHash(legacyHash))
+        assertFalse("Não deve ser considerado formato mais recente", SecurityUtils.isLatestHash(legacyHash))
+        assertTrue("Deve indicar necessidade de rehash para PBKDF2", SecurityUtils.needsRehash(legacyHash))
+
+        // Validação com sucesso do formato legado
+        assertTrue("Deve validar hash legado SHA-256 com código em maiúsculas", SecurityUtils.verifyAccessCode("JFYLQP", legacyHash))
+        assertTrue("Deve validar hash legado SHA-256 com código em minúsculas", SecurityUtils.verifyAccessCode("jfylqp", legacyHash))
+        assertFalse("Código incorreto deve ser rejeitado contra hash legado", SecurityUtils.verifyAccessCode("ERRADO999", legacyHash))
+    }
+
+    @Test
+    fun testVerifyAccessCode_rehashesSha256ToPbkdf2OnSuccessfulLogin() {
+        val code = "SECRETO2026"
+        val legacyHash = SecurityUtils.hashLegacySha256(code)
+
+        var rehashChamado = false
+        var novoHashGerado: String? = null
+
+        val ok = SecurityUtils.verifyAccessCode(code, legacyHash) { novoHash ->
+            rehashChamado = true
+            novoHashGerado = novoHash
+        }
+
+        assertTrue("Login com hash legado deve ter sucesso", ok)
+        assertTrue("Callback de rehash deve ter sido chamado no login bem-sucedido", rehashChamado)
+        assertTrue("Novo hash gerado deve estar no formato PBKDF2", novoHashGerado?.startsWith("pbkdf2:") == true)
+        assertTrue("Novo hash deve ter >= 210.000 iterações", novoHashGerado?.contains("210000") == true)
+
+        // Login posterior com o novo hash não deve disparar rehash novamente
+        var rehashNovamente = false
+        val ok2 = SecurityUtils.verifyAccessCode(code, novoHashGerado!!) {
+            rehashNovamente = true
+        }
+        assertTrue("Login com o novo hash PBKDF2 deve ter sucesso", ok2)
+        assertFalse("Não deve disparar rehash quando o hash já é PBKDF2", rehashNovamente)
+
+        // Login incorreto não deve disparar rehash
+        var rehashComErro = false
+        val okErr = SecurityUtils.verifyAccessCode("SENHA_INCORRETA", legacyHash) {
+            rehashComErro = true
+        }
+        assertFalse("Login com senha incorreta deve falhar", okErr)
+        assertFalse("Não deve disparar rehash quando a senha estiver incorreta", rehashComErro)
+    }
+
+    @Test
+    fun testGenerateSecureAccessCode_lengthAndNoAmbiguousChars() {
+        val forbiddenChars = setOf('0', 'O', '1', 'I')
+
+        for (i in 1..50) {
+            val code8 = SecurityUtils.generateSecureAccessCode(8)
+            assertEquals("Tamanho deve ser de 8 caracteres", 8, code8.length)
+            for (c in code8) {
+                assertFalse("Não pode conter caractere ambíguo '$c'", forbiddenChars.contains(c))
+            }
+
+            val code12 = SecurityUtils.generateSecureAccessCode(12)
+            assertEquals("Tamanho deve ser de 12 caracteres", 12, code12.length)
+            for (c in code12) {
+                assertFalse("Não pode conter caractere ambíguo '$c'", forbiddenChars.contains(c))
+            }
+        }
+
+        // Verifica que duas gerações consecutivas geram chaves diferentes
+        val c1 = SecurityUtils.generateSecureAccessCode(8)
+        val c2 = SecurityUtils.generateSecureAccessCode(8)
+        assertNotEquals("Chaves geradas aleatoriamente devem ser diferentes", c1, c2)
     }
 
     @Test
@@ -537,5 +635,82 @@ class SecurityAndValidationTest {
         // Posto Sineta 1 tinha apenas células com '---' e 'null', então não deve ter nenhuma escalação salva
         val postosSineta = parsed.igrejas[0].postos.filter { it.funcao == "Sineta 1" }
         assertTrue("Funções com células vazias/traços não devem ter escalações criadas", postosSineta.isEmpty())
+    }
+
+    @Test
+    fun testVerifyAccessCode_plaintextMigrationToPbkdf2OnLogin() {
+        val plainCode = "COORD2026"
+        var rehashTriggered = false
+        var migratedHash: String? = null
+
+        val ok = SecurityUtils.verifyAccessCode(plainCode, plainCode) { newHash ->
+            rehashTriggered = true
+            migratedHash = newHash
+        }
+
+        assertTrue("Login com senha em texto puro legado deve ser aceito", ok)
+        assertTrue("Rehash deve ser disparado para senha em texto puro", rehashTriggered)
+        assertTrue("Hash migrado deve ser PBKDF2", migratedHash?.startsWith(SecurityUtils.PREFIX_PBKDF2) == true)
+        assertTrue("Hash migrado deve ser reconhecido como mais recente", SecurityUtils.isLatestHash(migratedHash!!))
+        assertFalse("Hash migrado não deve precisar de novo rehash", SecurityUtils.needsRehash(migratedHash!!))
+    }
+
+    @Test
+    fun testSecurityUtils_isLatestHashAndNeedsRehashAccurate() {
+        val plain = "MINHASENHA"
+        val sha256 = SecurityUtils.hashLegacySha256(plain)
+        val pbkdf2 = SecurityUtils.hashAccessCode(plain)
+
+        // Plaintext
+        assertFalse(SecurityUtils.isHash(plain))
+        assertFalse(SecurityUtils.isLatestHash(plain))
+        assertTrue(SecurityUtils.needsRehash(plain))
+
+        // SHA-256 legado
+        assertTrue(SecurityUtils.isHash(sha256))
+        assertFalse(SecurityUtils.isLatestHash(sha256))
+        assertTrue(SecurityUtils.needsRehash(sha256))
+
+        // PBKDF2 novo
+        assertTrue(SecurityUtils.isHash(pbkdf2))
+        assertTrue(SecurityUtils.isLatestHash(pbkdf2))
+        assertFalse(SecurityUtils.needsRehash(pbkdf2))
+    }
+
+    @Test
+    fun testAssetEscalaDb_noPlaintextCoordinatorsOrPasswords() {
+        // Localiza o asset escala.db
+        val candidatePaths = listOf(
+            java.io.File("app/src/main/assets/escala.db"),
+            java.io.File("src/main/assets/escala.db"),
+            java.io.File("../app/src/main/assets/escala.db")
+        )
+        val assetFile = candidatePaths.firstOrNull { it.exists() }
+        assertTrue("Asset escala.db deve existir no projeto", assetFile != null && assetFile.exists())
+
+        val bytes = assetFile!!.readBytes()
+        val contentAsString = String(bytes, Charsets.ISO_8859_1)
+
+        // Chave em texto puro conhecida antiga não pode existir no asset
+        assertFalse(
+            "Chave de acesso em texto puro 'JFYLQP' não pode estar presente no asset escala.db",
+            contentAsString.contains("JFYLQP")
+        )
+    }
+
+    @Test
+    fun testGenerateSecureAccessCode_entropyAndNoAmbiguousCharacters() {
+        val forbidden = setOf('0', 'O', '1', 'I')
+        for (len in listOf(8, 10, 16)) {
+            val generated = SecurityUtils.generateSecureAccessCode(len)
+            assertEquals(len, generated.length)
+            for (char in generated) {
+                assertFalse("Não deve conter caractere ambíguo '$char'", forbidden.contains(char))
+                assertTrue(
+                    "Caractere deve pertencer ao conjunto seguro permitido",
+                    char in '2'..'9' || char in 'A'..'Z'
+                )
+            }
+        }
     }
 }
