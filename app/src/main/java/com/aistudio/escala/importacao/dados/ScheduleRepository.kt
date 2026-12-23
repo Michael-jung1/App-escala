@@ -1,5 +1,8 @@
 package com.aistudio.escala.importacao.dados
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 /**
  * Interface responsável pela Etapa B: gravação determinística das linhas validadas no banco de dados SQLite.
  *
@@ -24,16 +27,17 @@ interface ScheduleRepository {
 }
 
 /**
- * Implementação padrão de exemplo em memória.
+ * Implementação mock em memória do [ScheduleRepository], usada apenas como default em testes/previews.
+ * Para uso real em produção, utilize [SqliteScheduleRepository].
  */
-class ExemploScheduleRepository : ScheduleRepository {
+class MockScheduleRepository : ScheduleRepository {
 
-    override suspend fun verificarConflitosExistentes(linhas: List<LinhaEscala>): List<ConflitoEscala> {
-        return emptyList()
+    override suspend fun verificarConflitosExistentes(linhas: List<LinhaEscala>): List<ConflitoEscala> = withContext(Dispatchers.Unconfined) {
+        emptyList()
     }
 
-    override suspend fun salvarEscala(linhas: List<LinhaEscala>): Result<ResumoGravacao> {
-        return Result.success(
+    override suspend fun salvarEscala(linhas: List<LinhaEscala>): Result<ResumoGravacao> = withContext(Dispatchers.Unconfined) {
+        Result.success(
             ResumoGravacao(
                 inseridos = linhas.size,
                 atualizados = 0,

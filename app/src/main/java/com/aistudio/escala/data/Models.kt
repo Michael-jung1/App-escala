@@ -36,7 +36,8 @@ data class DataDisponivel(
 data class PostoItem(
     val escalacaoId: Long,
     val funcao: String,
-    val pessoaNome: String
+    val pessoaNome: String,
+    val horario: String = ""
 )
 
 data class DiaComPostos(
@@ -77,6 +78,7 @@ data class ParsedIgreja(
 
 data class ParsedPosto(
     val funcao: String,
+    val horario: String = "",  // Horário do posto (ex: "19:00"), pode vir vazio se não informado
     val escalacoes: List<ParsedEscalacao>
 )
 

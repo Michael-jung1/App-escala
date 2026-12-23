@@ -8,12 +8,26 @@ import com.aistudio.escala.data.ParsedPosto
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.ByteArrayInputStream
+import java.io.FileInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 object XlsxScheduleParser {
     private const val TAG = "XlsxScheduleParser"
 
+    /**
+     * Parseia arquivo .xlsx a partir do caminho do arquivo.
+     */
+    fun parse(filePath: String): ParsedEscala {
+        val fileName = java.io.File(filePath).name
+        FileInputStream(filePath).use { inputStream ->
+            return parse(inputStream, fileName)
+        }
+    }
+
+    /**
+     * Parseia arquivo .xlsx a partir de InputStream.
+     */
     fun parse(inputStream: InputStream, fileName: String): ParsedEscala {
         val zip = ZipInputStream(inputStream)
         val files = mutableMapOf<String, ByteArray>()
@@ -220,7 +234,8 @@ object XlsxScheduleParser {
         var titulo: String? = null
         var coordenadores: String? = null
         var headerRowNum: Int? = null
-        var serviceCol: String = "B"
+        var serviceCol: String = "A"
+        var horarioCol: String = "B"
 
         // Search in top 8 rows
         val sortedRowNums = rowsMap.keys.sorted()
@@ -237,6 +252,10 @@ object XlsxScheduleParser {
                 if (lower in listOf("serviço", "servico", "função", "funcao", "posto")) {
                     headerRowNum = rNum
                     serviceCol = col
+                }
+                if (lower in listOf("horário", "horario", "hora")) {
+                    headerRowNum = rNum
+                    horarioCol = col
                 }
             }
         }
@@ -260,7 +279,7 @@ object XlsxScheduleParser {
         if (headerRowNum != null && rowsMap.containsKey(headerRowNum)) {
             val headerRow = rowsMap[headerRowNum] ?: emptyMap()
             for ((col, valText) in headerRow) {
-                if (col == serviceCol) continue
+                if (col == serviceCol || col == horarioCol) continue
 
                 val lower = valText.lowercase().trim()
                 val isNumericOnly = valText.matches(Regex("^[0-9.]+$"))
@@ -289,6 +308,9 @@ object XlsxScheduleParser {
                 val lowerFuncao = funcao.lowercase()
                 if (lowerFuncao.isEmpty() || lowerFuncao == "nº" || lowerFuncao == "no") continue
 
+                // Ler horário da coluna B (ou coluna detectada como "Horário")
+                val horario = row[horarioCol]?.trim() ?: ""
+
                 val escalacoes = mutableListOf<ParsedEscalacao>()
                 for (col in sortedDateCols) {
                     val pessoa = row[col]?.trim()
@@ -299,7 +321,7 @@ object XlsxScheduleParser {
                 }
 
                 if (escalacoes.isNotEmpty()) {
-                    postos.add(ParsedPosto(funcao = funcao, escalacoes = escalacoes))
+                    postos.add(ParsedPosto(funcao = funcao, horario = horario, escalacoes = escalacoes))
                 }
             }
         }
@@ -339,3 +361,9 @@ object XlsxScheduleParser {
         return "$mesFormatado de $ano"
     }
 }
+
+/**
+ * Função de conveniência para parsear arquivo .xlsx a partir do caminho.
+ * Wrapper para [XlsxScheduleParser.parse] que evita problemas de resolução de referência entre pacotes.
+ */
+fun parseXlsxFile(filePath: String): ParsedEscala = XlsxScheduleParser.parse(filePath)

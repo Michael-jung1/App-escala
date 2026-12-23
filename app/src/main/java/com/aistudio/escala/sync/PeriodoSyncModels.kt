@@ -25,6 +25,7 @@ data class EscalacaoSync(
 @IgnoreExtraProperties
 data class PostoSync(
     val funcao: String = "",
+    val horario: String = "",
     val ordem: Int = 0,
     val escalacoes: List<EscalacaoSync> = emptyList()
 )
@@ -79,6 +80,7 @@ data class PeriodoSync(
         val parsedPostos = postos.sortedBy { it.ordem }.map { p ->
             ParsedPosto(
                 funcao = p.funcao,
+                horario = p.horario,
                 escalacoes = p.escalacoes.map { e ->
                     ParsedEscalacao(
                         data = e.data,

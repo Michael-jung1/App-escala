@@ -3,6 +3,8 @@ package com.aistudio.escala.importacao.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,7 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
@@ -72,17 +78,27 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aistudio.escala.R
 import com.aistudio.escala.importacao.captura.DocumentScannerHelper
 import com.aistudio.escala.importacao.dados.ConflitoEscala
+import com.aistudio.escala.importacao.dados.HorarioMissaRepository
 import com.aistudio.escala.importacao.dados.LinhaEscala
 import com.aistudio.escala.importacao.dados.ResumoGravacao
+import com.aistudio.escala.importacao.parser.MetadadosEscala
+import com.aistudio.escala.importacao.parser.ResultadoProcessamentoGrade
 import com.aistudio.escala.importacao.validacao.LinhaValidada
 import com.aistudio.escala.importacao.validacao.Severidade
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import java.time.LocalDate
+import java.time.DayOfWeek
+import java.time.format.DateTimeFormatter
 
 /**
  * Tela de importação e revisão humana determinística de escalas litúrgicas (Etapa A -> CSV -> Revisão -> Etapa B).
@@ -97,6 +113,27 @@ fun ImportacaoRevisaoScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsState()
+
+    // Função para processar imagens da galeria (deve vir antes dos launchers)
+    fun processarImagensDaGaleria(uris: List<Uri>) {
+        coroutineScope.launch {
+            for (uri in uris) {
+                try {
+                    viewModel.processarImagemCapturada(context, uri)
+                    // Processa apenas a primeira imagem para evitar múltiplas chamadas simultâneas
+                    break
+                } catch (e: Exception) {
+                    Log.e("ImportacaoRevisaoScreen", "Erro ao processar imagem da galeria", e)
+                    Toast.makeText(
+                        context,
+                        "Erro ao processar imagem: ${e.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    viewModel.reiniciarFluxo()
+                }
+            }
+        }
+    }
 
     // Activity Result Launcher para o scanner de documentos ML Kit
     val scannerLauncher = rememberLauncherForActivityResult(
@@ -117,6 +154,40 @@ fun ImportacaoRevisaoScreen(
         } else {
             // Usuário cancelou o scanner
             viewModel.reiniciarFluxo()
+        }
+    }
+
+    // Launchers para seleção de imagens da galeria
+    val openMultipleDocumentsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            processarImagensDaGaleria(uris)
+        }
+    }
+
+    val getMultipleContentsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            processarImagensDaGaleria(uris)
+        }
+    }
+
+    fun lançarSeletorGaleria() {
+        try {
+            openMultipleDocumentsLauncher.launch(arrayOf("image/*"))
+        } catch (_: Exception) {
+            try {
+                getMultipleContentsLauncher.launch("image/*")
+            } catch (e: Exception) {
+                Log.e("ImportacaoRevisaoScreen", "Falha ao abrir seletor de galeria", e)
+                Toast.makeText(
+                    context,
+                    "Não foi possível abrir a galeria: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -148,7 +219,7 @@ fun ImportacaoRevisaoScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Importar Escala Litúrgica",
+                        text = stringResource(R.string.importar_title_liturgica),
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
                     )
@@ -163,7 +234,7 @@ fun ImportacaoRevisaoScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
-                            contentDescription = "Fechar importação"
+                            contentDescription = stringResource(R.string.importar_close_desc)
                         )
                     }
                 },
@@ -182,7 +253,8 @@ fun ImportacaoRevisaoScreen(
             when (val state = uiState) {
                 is ImportacaoUiState.Ocioso -> {
                     TelaOciosa(
-                        onEscanearClick = { dispararScanner() }
+                        onEscanearClick = { dispararScanner() },
+                        onGaleriaClick = { lançarSeletorGaleria() }
                     )
                 }
 
@@ -194,7 +266,7 @@ fun ImportacaoRevisaoScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             CircularProgressIndicator()
                             Spacer(modifier = Modifier.height(16.dp))
-                            Text("Aguardando captura do scanner...")
+                            Text(stringResource(R.string.importar_waiting_scanner))
                         }
                     }
                 }
@@ -206,6 +278,7 @@ fun ImportacaoRevisaoScreen(
                 is ImportacaoUiState.Revisando -> {
                     TelaRevisaoTabela(
                         state = state,
+                        horarioMissaRepository = viewModel.horarioMissaRepository,
                         onEditarLinha = { idx, linha -> viewModel.editarLinha(context, idx, linha) },
                         onAdicionarLinha = { viewModel.adicionarLinha(context) },
                         onRemoverLinha = { idx -> viewModel.removerLinha(context, idx) },
@@ -213,9 +286,9 @@ fun ImportacaoRevisaoScreen(
                         onExportarCsv = {
                             val intent = viewModel.criarIntentExportarCsv(context)
                             if (intent != null) {
-                                context.startActivity(Intent.createChooser(intent, "Compartilhar Escala (CSV)"))
+                                context.startActivity(Intent.createChooser(intent, context.getString(R.string.importar_share_csv)))
                             } else {
-                                Toast.makeText(context, "Arquivo CSV não disponível para exportação.", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.importar_csv_unavailable), Toast.LENGTH_SHORT).show()
                             }
                         },
                         onConfirmarImportacao = { viewModel.confirmarImportacaoFinal() }
@@ -231,7 +304,7 @@ fun ImportacaoRevisaoScreen(
                             CircularProgressIndicator()
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "Gravando escala no banco de dados local...",
+                                text = stringResource(R.string.importar_saving_db),
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -245,6 +318,19 @@ fun ImportacaoRevisaoScreen(
                             viewModel.reiniciarFluxo()
                             onVoltar()
                         }
+                    )
+                }
+
+                is ImportacaoUiState.ComplementandoMetadados -> {
+                    ComplementoMetadadosScreen(
+                        metadadosIniciais = state.metadadosParciais,
+                        igrejasCadastradas = state.detecao.igrejasCadastradas,
+                        datasDetectadas = state.detecao.datasDetectadas,
+                        datasResolvidas = state.detecao.datasResolvidas,
+                        onConfirmar = { metadadosConfirmados ->
+                            viewModel.continuarComMetadadosConfirmados(context, metadadosConfirmados, state.detecao)
+                        },
+                        onCancelar = { viewModel.reiniciarFluxo() }
                     )
                 }
 
@@ -265,7 +351,8 @@ fun ImportacaoRevisaoScreen(
 
 @Composable
 private fun TelaOciosa(
-    onEscanearClick: () -> Unit
+    onEscanearClick: () -> Unit,
+    onGaleriaClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -292,7 +379,7 @@ private fun TelaOciosa(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Escanear Escala Impressa",
+            text = stringResource(R.string.importar_scan_title),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -300,7 +387,7 @@ private fun TelaOciosa(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = "Digitalize ou tire uma foto da folha de escala. A inteligência artificial identificará cada linha para sua revisão antes da gravação.",
+            text = stringResource(R.string.importar_scan_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -318,7 +405,22 @@ private fun TelaOciosa(
         ) {
             Icon(imageVector = Icons.Filled.DocumentScanner, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Iniciar Scanner", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.importar_start_scanner), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedButton(
+            onClick = onGaleriaClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("btn_escolher_galeria"),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(imageVector = Icons.Filled.AddPhotoAlternate, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.importar_gallery), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -340,7 +442,7 @@ private fun TelaProcessando(etapa: String) {
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Processando Documento",
+            text = stringResource(R.string.importar_processing_title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
@@ -359,6 +461,7 @@ private fun TelaProcessando(etapa: String) {
 @Composable
 private fun TelaRevisaoTabela(
     state: ImportacaoUiState.Revisando,
+    horarioMissaRepository: HorarioMissaRepository,
     onEditarLinha: (Int, LinhaEscala) -> Unit,
     onAdicionarLinha: () -> Unit,
     onRemoverLinha: (Int) -> Unit,
@@ -399,7 +502,7 @@ private fun TelaRevisaoTabela(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Modo de teste: a gravação no banco ainda não está ativa",
+                    text = stringResource(R.string.importar_test_mode),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -457,6 +560,8 @@ private fun TelaRevisaoTabela(
                     linhaValidada = linhaValidada,
                     conflito = conflitoParaEstaLinha,
                     igrejasCadastradas = state.igrejasCadastradas,
+                    horarioMissaRepository = horarioMissaRepository,
+                    igrejaNomeParaId = state.igrejaNomeParaId,
                     onSalvarEdicao = { novaLinha -> onEditarLinha(index, novaLinha) },
                     onRemover = { onRemoverLinha(index) }
                 )
@@ -473,7 +578,7 @@ private fun TelaRevisaoTabela(
                 ) {
                     Icon(imageVector = Icons.Filled.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Adicionar Nova Linha")
+                    Text(stringResource(R.string.importar_add_row))
                 }
             }
 
@@ -538,7 +643,7 @@ private fun BannerValidacao(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Total de registros: $totalLinhas",
+                    text = stringResource(R.string.importar_total_records, totalLinhas),
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
@@ -547,21 +652,21 @@ private fun BannerValidacao(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (totalErros > 0) {
                     BadgeStatus(
-                        texto = "$totalErros ${if (totalErros == 1) "erro" else "erros"}",
+                        texto = stringResource(R.string.importar_errors_count, totalErros, if (totalErros == 1) "erro" else "erros"),
                         corFundo = MaterialTheme.colorScheme.error,
                         corTexto = MaterialTheme.colorScheme.onError
                     )
                 }
                 if (totalAvisos > 0) {
                     BadgeStatus(
-                        texto = "$totalAvisos ${if (totalAvisos == 1) "aviso" else "avisos"}",
+                        texto = stringResource(R.string.importar_warnings_count, totalAvisos, if (totalAvisos == 1) "aviso" else "avisos"),
                         corFundo = Color(0xFFFFC107),
                         corTexto = Color(0xFF3E2723)
                     )
                 }
                 if (totalErros == 0 && totalAvisos == 0) {
                     BadgeStatus(
-                        texto = "100% Válido",
+                        texto = stringResource(R.string.importar_valid_100),
                         corFundo = Color(0xFF4CAF50),
                         corTexto = Color.White
                     )
@@ -572,9 +677,9 @@ private fun BannerValidacao(
         Spacer(modifier = Modifier.height(4.dp))
 
         val explicacao = when {
-            totalErros > 0 -> "Corrija os campos destacados em vermelho antes de confirmar a gravação."
-            totalAvisos > 0 -> "Avisos identificados (conflitos ou nomes desconhecidos). Revise antes de confirmar."
-            else -> "Todos os registros estão prontos e validados para importação determinística no SQLite."
+            totalErros > 0 -> stringResource(R.string.importar_fix_errors)
+            totalAvisos > 0 -> stringResource(R.string.importar_review_warnings)
+            else -> stringResource(R.string.importar_all_valid)
         }
 
         Text(
@@ -608,6 +713,8 @@ private fun ItemLinhaEscalaCard(
     linhaValidada: LinhaValidada,
     conflito: ConflitoEscala?,
     igrejasCadastradas: List<String>,
+    horarioMissaRepository: HorarioMissaRepository,
+    igrejaNomeParaId: Map<String, Long>,
     onSalvarEdicao: (LinhaEscala) -> Unit,
     onRemover: () -> Unit
 ) {
@@ -622,8 +729,38 @@ private fun ItemLinhaEscalaCard(
     var funcaoText by remember(linhaOriginal) { mutableStateOf(linhaOriginal.funcao) }
     var nomeText by remember(linhaOriginal) { mutableStateOf(linhaOriginal.nome) }
 
+    // Estado para horários padrão da igreja e controle do dropdown
+    var horariosPadrao by remember { mutableStateOf<List<String>>(emptyList()) }
+    var menuHorarioAberto by remember { mutableStateOf(false) }
+    var horarioCustomizado by remember { mutableStateOf("") }
+    var mostrarCampoCustomizado by remember { mutableStateOf(false) }
+
     // Controle do menu seletor de igrejas
     var menuIgrejaAberto by remember { mutableStateOf(false) }
+
+    // Busca horários padrão da igreja quando igreja ou data mudam
+    LaunchedEffect(igrejaText, dataText) {
+        val igrejaId = igrejaNomeParaId[igrejaText.trim()]
+        val diaSemana = try {
+            val data = LocalDate.parse(dataText.trim(), DateTimeFormatter.ISO_LOCAL_DATE)
+            data.dayOfWeek.value // 1=Segunda ... 7=Domingo
+        } catch (e: Exception) {
+            null
+        }
+
+        if (igrejaId != null && diaSemana != null) {
+            try {
+                val horarios = withContext(Dispatchers.IO) {
+                    horarioMissaRepository.listarPorDia(igrejaId, diaSemana)
+                }
+                horariosPadrao = horarios
+            } catch (e: Exception) {
+                horariosPadrao = emptyList()
+            }
+        } else {
+            horariosPadrao = emptyList()
+        }
+    }
 
     fun salvarSeModificado() {
         if (dataText != linhaOriginal.data ||
@@ -696,14 +833,14 @@ private fun ItemLinhaEscalaCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     if (temErros) {
                         Text(
-                            text = "Atenção: contém erros",
+                            text = stringResource(R.string.importar_attention_errors),
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     } else if (temAvisos) {
                         Text(
-                            text = "Aviso de revisão",
+                            text = stringResource(R.string.importar_review_warning),
                             color = Color(0xFFB78103),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
@@ -719,7 +856,7 @@ private fun ItemLinhaEscalaCard(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Delete,
-                        contentDescription = "Remover linha",
+                        contentDescription = stringResource(R.string.importar_remove_row),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp)
                     )
@@ -745,7 +882,7 @@ private fun ItemLinhaEscalaCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Substitui '${conflito.pessoaExistente}' por '${conflito.nomeNovo}'",
+                        text = stringResource(R.string.importar_substitutes, conflito.pessoaExistente, conflito.nomeNovo),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         color = Color(0xFFBF360C)
@@ -760,7 +897,7 @@ private fun ItemLinhaEscalaCard(
                 OutlinedTextField(
                     value = dataText,
                     onValueChange = { dataText = it },
-                    label = { Text("Data (AAAA-MM-DD)") },
+                    label = { Text(stringResource(R.string.importar_data_label)) },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1.3f)
@@ -768,17 +905,133 @@ private fun ItemLinhaEscalaCard(
                         .testTag("input_data_$index")
                 )
 
-                OutlinedTextField(
-                    value = horarioText,
-                    onValueChange = { horarioText = it },
-                    label = { Text("Horário") },
-                    placeholder = { Text("08:00") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .onFocusChanged { if (!it.isFocused) salvarSeModificado() }
-                        .testTag("input_horario_$index")
-                )
+                // Dropdown de Horário com horários padrão da igreja
+                Box(modifier = Modifier.weight(0.9f)) {
+                    if (mostrarCampoCustomizado) {
+                        OutlinedTextField(
+                            value = horarioCustomizado,
+                            onValueChange = { horarioCustomizado = it },
+                            label = { Text("Horário") },
+                            placeholder = { Text(stringResource(R.string.importar_horario_placeholder)) },
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    mostrarCampoCustomizado = false
+                                    horarioText = horarioCustomizado
+                                    menuHorarioAberto = false
+                                    salvarSeModificado()
+                                }) {
+                                    Icon(Icons.Filled.Check, contentDescription = "Confirmar horário")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { if (!it.isFocused) { horarioText = horarioCustomizado; salvarSeModificado() } }
+                                .testTag("input_horario_$index")
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = horarioText ?: "",
+                            onValueChange = { /* Não permite edição direta, usa dropdown */ },
+                            label = { Text("Horário") },
+                            placeholder = { Text(stringResource(R.string.importar_horario_placeholder)) },
+                            singleLine = true,
+                            readOnly = true,
+                            trailingIcon = {
+                                IconButton(onClick = { menuHorarioAberto = true }) {
+                                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "Selecionar horário")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { if (!it.isFocused) salvarSeModificado() }
+                                .testTag("input_horario_$index")
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuHorarioAberto,
+                        onDismissRequest = { menuHorarioAberto = false }
+                    ) {
+                        // Opção: Vazio (sem horário)
+                        DropdownMenuItem(
+                            text = {
+                                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Filled.RemoveCircleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "(Sem horário / A definir)",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            onClick = {
+                                horarioText = null
+                                menuHorarioAberto = false
+                                mostrarCampoCustomizado = false
+                                salvarSeModificado()
+                            }
+                        )
+
+                        // Divisor se houver horários padrão
+                        if (horariosPadrao.isNotEmpty()) {
+                            androidx.compose.material3.Divider(modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = "Horários padrão da igreja",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        // Horários padrão da igreja
+                        horariosPadrao.forEach { horario ->
+                            DropdownMenuItem(
+                                text = { Text(horario) },
+                                onClick = {
+                                    horarioText = horario
+                                    menuHorarioAberto = false
+                                    mostrarCampoCustomizado = false
+                                    salvarSeModificado()
+                                }
+                            )
+                        }
+
+                        // Opção: Outro horário
+                        if (horariosPadrao.isNotEmpty()) {
+                            androidx.compose.material3.Divider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AddCircleOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Outro horário...",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            },
+                            onClick = {
+                                horarioCustomizado = horarioText ?: ""
+                                mostrarCampoCustomizado = true
+                                menuHorarioAberto = false
+                            }
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -789,11 +1042,11 @@ private fun ItemLinhaEscalaCard(
                     OutlinedTextField(
                         value = igrejaText,
                         onValueChange = { igrejaText = it },
-                        label = { Text("Igreja / Paróquia") },
+                        label = { Text(stringResource(R.string.importar_igreja_label)) },
                         singleLine = true,
                         trailingIcon = {
                             IconButton(onClick = { menuIgrejaAberto = true }) {
-                                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Selecionar igreja cadastrada")
+                                Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.importar_select_igreja_desc))
                             }
                         },
                         modifier = Modifier
@@ -808,7 +1061,7 @@ private fun ItemLinhaEscalaCard(
                     ) {
                         if (igrejasCadastradas.isNotEmpty()) {
                             Text(
-                                text = "Igrejas Cadastradas:",
+                                text = stringResource(R.string.importar_registered_churches),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -831,8 +1084,8 @@ private fun ItemLinhaEscalaCard(
                 OutlinedTextField(
                     value = funcaoText,
                     onValueChange = { funcaoText = it },
-                    label = { Text("Função") },
-                    placeholder = { Text("Missal") },
+                    label = { Text(stringResource(R.string.importar_funcao_label)) },
+                    placeholder = { Text(stringResource(R.string.importar_funcao_placeholder)) },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -847,7 +1100,7 @@ private fun ItemLinhaEscalaCard(
             OutlinedTextField(
                 value = nomeText,
                 onValueChange = { nomeText = it },
-                label = { Text("Nome do Acólito / Coroinha") },
+                label = { Text(stringResource(R.string.importar_nome_label)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -939,7 +1192,7 @@ private fun BarraAcoesInferior(
                 ) {
                     Icon(imageVector = Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Reescanear", maxLines = 1)
+                    Text(stringResource(R.string.importar_rescan), maxLines = 1)
                 }
 
                 FilledTonalButton(
@@ -951,7 +1204,7 @@ private fun BarraAcoesInferior(
                 ) {
                     Icon(imageVector = Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Exportar CSV", maxLines = 1)
+                    Text(stringResource(R.string.import_review_export_csv), maxLines = 1)
                 }
             }
 
@@ -973,7 +1226,7 @@ private fun BarraAcoesInferior(
                 Icon(imageVector = Icons.Filled.CheckCircle, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (podeImportar) "Confirmar Importação no SQLite" else "Corrija os erros para importar",
+                    text = if (podeImportar) stringResource(R.string.importar_confirm_import) else stringResource(R.string.importar_fix_errors_to_import),
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
@@ -1012,7 +1265,7 @@ private fun TelaConcluido(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Escala Importada com Sucesso!",
+            text = stringResource(R.string.importar_success_title_full),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -1028,24 +1281,24 @@ private fun TelaConcluido(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Resumo da Gravação:",
+                    text = stringResource(R.string.importar_summary_title),
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Novas escalações inseridas:", fontSize = 13.sp)
+                    Text(stringResource(R.string.importar_new_inserted), fontSize = 13.sp)
                     Text("${resumo.inseridos}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Escalações mantidas / atualizadas:", fontSize = 13.sp)
+                    Text(stringResource(R.string.importar_kept_updated), fontSize = 13.sp)
                     Text("${resumo.atualizados}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Substituições realizadas:", fontSize = 13.sp)
+                    Text(stringResource(R.string.importar_replacements), fontSize = 13.sp)
                     Text("${resumo.substituidos}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (resumo.substituidos > 0) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurface)
                 }
             }
@@ -1061,7 +1314,7 @@ private fun TelaConcluido(
                 .testTag("btn_concluir_importacao"),
             shape = RoundedCornerShape(10.dp)
         ) {
-            Text("Concluir e Voltar", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.importar_finish_back), fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1097,7 +1350,7 @@ private fun TelaErro(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Não foi possível extrair a escala",
+            text = stringResource(R.string.importar_extraction_failed),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
@@ -1123,7 +1376,7 @@ private fun TelaErro(
         ) {
             Icon(imageVector = Icons.Filled.Refresh, contentDescription = null)
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Tentar Novamente", fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.importar_try_again), fontWeight = FontWeight.Bold)
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -1132,7 +1385,7 @@ private fun TelaErro(
             onClick = onVoltar,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Voltar ao Início")
+            Text(stringResource(R.string.importar_back_to_start))
         }
     }
 }

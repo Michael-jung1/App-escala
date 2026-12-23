@@ -1,12 +1,11 @@
 package com.aistudio.escala.ui.screens
 
+import android.content.Context
 import android.net.Uri
 import android.util.Log
-import retrofit2.HttpException
-import com.aistudio.escala.util.traduzirErroImportacao
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,7 +50,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,12 +65,24 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aistudio.escala.data.EscalaRepository
-import com.aistudio.escala.data.ImportResult
+import androidx.compose.ui.res.stringResource
+import com.aistudio.escala.R
 import com.aistudio.escala.data.ParsedEscala
-import com.aistudio.escala.parser.EscalaDocumentManager
-import com.aistudio.escala.parser.GeminiScheduleParser
-import com.aistudio.escala.ui.components.PreviewMultiEscalaDialog
+import com.aistudio.escala.importacao.dados.TipoErro
+import com.aistudio.escala.importacao.conversor.EscalaDocumentManager
+import com.aistudio.escala.importacao.repositorio.SqliteScheduleRepository
+import com.aistudio.escala.importacao.ui.ComplementoMetadadosScreen
+import com.aistudio.escala.importacao.ui.ImportacaoRevisaoScreen
+import com.aistudio.escala.importacao.ui.ImportacaoUiState
+import com.aistudio.escala.importacao.ui.ImportacaoViewModel
+import com.aistudio.escala.importacao.ui.ImportacaoViewModelFactory
+import com.aistudio.escala.importacao.validacao.ValidadorEscala
+import com.aistudio.escala.importacao.extracao.ExtratorEscala
+import com.aistudio.escala.importacao.extracao.FirebaseAiLogicGeminiClient
+import com.aistudio.escala.importacao.dados.CadastroRepository
+import com.aistudio.escala.importacao.dados.HorarioMissaRepository
+import com.aistudio.escala.importacao.dados.SqliteHorarioMissaRepository
+import com.aistudio.escala.importacao.repositorio.SqliteCadastroRepository
 import com.aistudio.escala.ui.theme.getErrorColor
 import com.aistudio.escala.ui.theme.getSuccessColor
 import kotlinx.coroutines.launch
@@ -77,112 +90,79 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImportarEscalaScreen(
-    repository: EscalaRepository,
     onImportSuccess: (periodo: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val successColors = getSuccessColor(isDark)
-    val errorColors = getErrorColor(isDark)
 
-    var isProcessing by remember { mutableStateOf(false) }
-    var processingStep by remember { mutableStateOf("") }
-    var parsedEscalasList by remember { mutableStateOf<List<ParsedEscala>>(emptyList()) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var successResult by remember { mutableStateOf<ImportResult.Success?>(null) }
+    // ViewModel unificado para importação (mesmo usado no Coordenador)
+    val importacaoViewModel: ImportacaoViewModel = remember {
+        ImportacaoViewModelFactory(
+            extratorEscala = ExtratorEscala(FirebaseAiLogicGeminiClient()),
+            validadorEscala = ValidadorEscala(),
+            scheduleRepository = SqliteScheduleRepository(context),
+            cadastroRepository = SqliteCadastroRepository(context),
+            horarioMissaRepository = SqliteHorarioMissaRepository(context)
+        ).create(ImportacaoViewModel::class.java)
+    }
 
-    fun processarListaArquivos(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    // Estado para navegar para a tela de revisão
+    var mostrandoRevisao by rememberSaveable { mutableStateOf(false) }
 
-        isProcessing = true
-        errorMessage = null
-        successResult = null
+    // Observa o estado do ViewModel
+    val uiState by importacaoViewModel.uiState.collectAsStateWithLifecycle()
 
+    // Função para processar arquivos selecionados (deve vir antes dos launchers)
+    fun processarArquivosSelecionados(uris: List<Uri>) {
         coroutineScope.launch {
-            val parsedList = mutableListOf<ParsedEscala>()
-            val erros = mutableListOf<String>()
-            val total = uris.size
-
-            for ((index, uri) in uris.withIndex()) {
+            for (uri in uris) {
                 val fileName = EscalaDocumentManager.obterNomeArquivo(context, uri)
-                processingStep = if (total > 1) {
-                    "Processando foto ${index + 1} de $total ($fileName)..."
-                } else {
-                    "Lendo e processando arquivo..."
-                }
-
-                val fileSize = GeminiScheduleParser.getFileSize(context, uri)
-                if (fileSize > GeminiScheduleParser.MAX_FILE_SIZE_BYTES) {
-                    erros.add("$fileName: ${GeminiScheduleParser.ERROR_FILE_TOO_LARGE}")
-                    continue
-                }
-
                 try {
-                    val result = EscalaDocumentManager.processarArquivo(context, uri)
-                    parsedList.add(result)
+                    val parsedEscala = EscalaDocumentManager.processarArquivo(context, uri)
+                    // Delega para o ViewModel unificado (validação, revisão, importação)
+                    importacaoViewModel.processarArquivoImportado(context, parsedEscala)
+                    // Navega para tela de revisão quando o ViewModel emitir estado Revisando
+                    break
                 } catch (e: Exception) {
-                    val httpCode = (e as? HttpException)?.code() ?: (e.cause as? HttpException)?.code()
-                    val httpBody = try {
-                        (e as? HttpException)?.response()?.errorBody()?.string()
-                            ?: (e.cause as? HttpException)?.response()?.errorBody()?.string()
-                    } catch (_: Throwable) { null }
-                    Log.e("ImportarEscalaScreen", "Falha técnica ao processar $fileName (HTTP $httpCode, body='$httpBody'): ${e.message}", e)
-                    erros.add("$fileName: ${traduzirErroImportacao(e)}")
-                }
-            }
-
-            isProcessing = false
-
-            if (parsedList.isNotEmpty()) {
-                parsedEscalasList = parsedList
-                if (erros.isNotEmpty()) {
-                    errorMessage = "Atenção: alguns arquivos não puderam ser lidos:\n" + erros.joinToString("\n")
-                }
-            } else {
-                errorMessage = if (erros.isNotEmpty()) {
-                    erros.joinToString("\n")
-                } else {
-                    "Nenhum arquivo pôde ser processado."
+                    Log.e("ImportarEscalaScreen", "Erro ao processar arquivo: $fileName", e)
+                    importacaoViewModel.reiniciarFluxo()
                 }
             }
         }
     }
 
-    // Launcher for multiple document selection (Photos / multiple images)
+    // Launchers para seleção de arquivos
     val openMultipleDocumentsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            processarListaArquivos(uris)
+            processarArquivosSelecionados(uris)
         }
     }
 
-    // Fallback launcher for multiple contents
     val getMultipleContentsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            processarListaArquivos(uris)
+            processarArquivosSelecionados(uris)
         }
     }
 
-    // Launcher for file picker supporting all document formats via OpenDocument
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            processarListaArquivos(listOf(uri))
+            processarArquivosSelecionados(listOf(uri))
         }
     }
 
-    // Fallback getContent launcher
     val getContentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            processarListaArquivos(listOf(uri))
+            processarArquivosSelecionados(listOf(uri))
         }
     }
 
@@ -228,7 +208,6 @@ fun ImportarEscalaScreen(
                     getMultipleContentsLauncher.launch("image/*")
                 } catch (e: Exception) {
                     Log.e("ImportarEscalaScreen", "Falha ao abrir seletor múltiplo de fotos", e)
-                    errorMessage = "Não foi possível abrir o seletor de fotos no dispositivo."
                 }
             }
         } else {
@@ -246,11 +225,72 @@ fun ImportarEscalaScreen(
                     )
                 } catch (e: Exception) {
                     Log.e("ImportarEscalaScreen", "Falha ao abrir seletor de documentos", e)
-                    errorMessage = "Não foi possível abrir o seletor de arquivos no dispositivo."
                 }
             }
         }
     }
+
+    // Navegação baseada no estado do ViewModel
+    val telaAtual = when (uiState) {
+        is ImportacaoUiState.Revisando -> "revisao"
+        is ImportacaoUiState.ComplementandoMetadados -> "complemento"
+        else -> "selecao"
+    }
+
+    AnimatedContent(
+        targetState = telaAtual
+    ) { targetState ->
+        when (targetState) {
+            "revisao" -> {
+                ImportacaoRevisaoScreen(
+                    viewModel = importacaoViewModel,
+                    onVoltar = {
+                        importacaoViewModel.reiniciarFluxo()
+                        onImportSuccess("Importado")
+                    },
+                    modifier = modifier.fillMaxSize()
+                )
+            }
+            "complemento" -> {
+                val estado = uiState as ImportacaoUiState.ComplementandoMetadados
+                ComplementoMetadadosScreen(
+                    modifier = modifier.fillMaxSize(),
+                    metadadosIniciais = estado.metadadosParciais,
+                    igrejasCadastradas = estado.detecao.igrejasCadastradas,
+                    datasDetectadas = estado.detecao.datasDetectadas,
+                    datasResolvidas = estado.detecao.datasResolvidas,
+                    onConfirmar = { metadados ->
+                        importacaoViewModel.confirmarMetadados(context, metadados)
+                    },
+                    onCancelar = {
+                        importacaoViewModel.reiniciarFluxo()
+                    }
+                )
+            }
+            else -> {
+                TelaSelecaoArquivo(
+                    modifier = modifier,
+                    uiState = uiState,
+                    onLaunchFilePicker = ::launchFilePicker,
+                    importacaoViewModel = importacaoViewModel,
+                    isDark = isDark
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TelaSelecaoArquivo(
+    modifier: Modifier,
+    uiState: ImportacaoUiState,
+    onLaunchFilePicker: (String?) -> Unit,
+    importacaoViewModel: ImportacaoViewModel,
+    isDark: Boolean
+) {
+    val successColors = getSuccessColor(isDark)
+    val errorColors = getErrorColor(isDark)
 
     LazyColumn(
         modifier = modifier
@@ -261,20 +301,20 @@ fun ImportarEscalaScreen(
         item {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Atualização de escalas",
+                text = stringResource(R.string.importar_scale_update),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "Importar Escala Mensal",
+                text = stringResource(R.string.importar_import_monthly),
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = 2.dp)
             )
             Text(
-                text = "Envie a planilha ou documento com a nova escala mensal para atualizar o sistema para todas as comunidades.",
+                text = stringResource(R.string.importar_subtitle),
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -314,7 +354,7 @@ fun ImportarEscalaScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Text(
-                        text = "Selecione o arquivo da escala",
+                        text = stringResource(R.string.importar_select_file),
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
@@ -322,7 +362,7 @@ fun ImportarEscalaScreen(
                     )
 
                     Text(
-                        text = "Suporte para fotos/imagens (.jpg, .png), planilhas Excel (.xlsx), documentos PDF (.pdf) e listas CSV/Texto (.txt)",
+                        text = stringResource(R.string.importar_supported_formats),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp, bottom = 16.dp),
@@ -331,7 +371,7 @@ fun ImportarEscalaScreen(
 
                     // Format Shortcuts
                     Text(
-                        text = "Filtrar por formato específico:",
+                        text = stringResource(R.string.importar_filter_format),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -345,28 +385,28 @@ fun ImportarEscalaScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         ImportFormatBadge(
-                            label = "Fotos / Imagens",
-                            icon = Icons.Filled.AddPhotoAlternate,
-                            enabled = !isProcessing,
-                            onClick = { launchFilePicker("foto") }
-                        )
-                        ImportFormatBadge(
-                            label = "Excel (.xlsx)",
+                            label = stringResource(R.string.importar_format_excel),
                             icon = Icons.Filled.TableChart,
-                            enabled = !isProcessing,
-                            onClick = { launchFilePicker("excel") }
+                            enabled = uiState is ImportacaoUiState.Ocioso,
+                            onClick = { onLaunchFilePicker("excel") }
                         )
                         ImportFormatBadge(
-                            label = "PDF (.pdf)",
-                            icon = Icons.Filled.PictureAsPdf,
-                            enabled = !isProcessing,
-                            onClick = { launchFilePicker("pdf") }
-                        )
-                        ImportFormatBadge(
-                            label = "CSV / TXT",
+                            label = stringResource(R.string.importar_format_csv),
                             icon = Icons.Filled.Description,
-                            enabled = !isProcessing,
-                            onClick = { launchFilePicker("text") }
+                            enabled = uiState is ImportacaoUiState.Ocioso,
+                            onClick = { onLaunchFilePicker("text") }
+                        )
+                        ImportFormatBadge(
+                            label = stringResource(R.string.importar_format_pdf),
+                            icon = Icons.Filled.PictureAsPdf,
+                            enabled = uiState is ImportacaoUiState.Ocioso,
+                            onClick = { onLaunchFilePicker("pdf") }
+                        )
+                        ImportFormatBadge(
+                            label = stringResource(R.string.importar_format_photos),
+                            icon = Icons.Filled.AddPhotoAlternate,
+                            enabled = uiState is ImportacaoUiState.Ocioso,
+                            onClick = { onLaunchFilePicker("foto") }
                         )
                     }
 
@@ -374,7 +414,7 @@ fun ImportarEscalaScreen(
 
                     // Primary Action Button
                     Button(
-                        onClick = { launchFilePicker(null) },
+                        onClick = { onLaunchFilePicker(null) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -384,16 +424,16 @@ fun ImportarEscalaScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        enabled = !isProcessing
+                        enabled = uiState is ImportacaoUiState.Ocioso
                     ) {
-                        if (isProcessing) {
+                        if (uiState is ImportacaoUiState.Processando) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.5.dp
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(text = processingStep, fontSize = 14.sp)
+                            Text(text = uiState.etapa, fontSize = 14.sp)
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.UploadFile,
@@ -402,7 +442,7 @@ fun ImportarEscalaScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Procurar Arquivo no Dispositivo",
+                                text = stringResource(R.string.importar_browse_device),
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.sp
                             )
@@ -412,83 +452,123 @@ fun ImportarEscalaScreen(
             }
         }
 
-        // Success banner
-        if (successResult != null) {
-            item {
-                val res = successResult!!
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(successColors.background)
-                        .border(1.dp, successColors.border, RoundedCornerShape(12.dp))
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = successColors.text,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Escala de \"${res.periodo}\" importada com sucesso!",
-                                color = successColors.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${res.totalEscalacoes} escalações salvas em ${res.totalIgrejas} igrejas/comunidades.",
-                                color = successColors.text.copy(alpha = 0.9f),
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (res.avisosConflito.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
+        // Mostra estados do ViewModel (Processando, Erro)
+        when (uiState) {
+            is ImportacaoUiState.Processando -> {
+                item {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f))
-                            .border(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                            .padding(14.dp)
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
+                            .border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                            .padding(16.dp)
                     ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 3.dp
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = uiState.etapa,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
+            is ImportacaoUiState.Erro -> {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(errorColors.background)
+                            .border(1.dp, errorColors.border, RoundedCornerShape(12.dp))
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = null,
+                                tint = errorColors.text,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Avisos de escalas no mesmo dia (${res.avisosConflito.size})",
-                                    fontWeight = FontWeight.Bold,
+                                    text = stringResource(R.string.importar_error_title),
+                                    color = errorColors.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = uiState.mensagemAmigavel,
+                                    color = errorColors.text,
                                     fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    modifier = Modifier.padding(top = 2.dp)
                                 )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            res.avisosConflito.take(5).forEach { aviso ->
                                 Text(
-                                    text = "• $aviso",
+                                    text = stringResource(R.string.importar_tip_valid_file),
+                                    color = errorColors.text.copy(alpha = 0.85f),
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(vertical = 2.dp)
+                                    modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
-                            if (res.avisosConflito.size > 5) {
+                            IconButton(
+                                onClick = { importacaoViewModel.reiniciarFluxo() },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Fechar aviso",
+                                    tint = errorColors.text,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            is ImportacaoUiState.Concluido -> {
+                item {
+                    val res = uiState.resumo
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(successColors.background)
+                            .border(1.dp, successColors.border, RoundedCornerShape(12.dp))
+                            .padding(16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = successColors.text,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
                                 Text(
-                                    text = "+ mais ${res.avisosConflito.size - 5} aviso(s)",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
+                                    text = stringResource(R.string.importar_success_title),
+                                    color = successColors.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(R.string.importar_result_summary, res.totalProcessados, res.inseridos, res.atualizados, res.substituidos),
+                                    color = successColors.text.copy(alpha = 0.9f),
+                                    fontSize = 13.sp,
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
@@ -496,64 +576,13 @@ fun ImportarEscalaScreen(
                     }
                 }
             }
-        }
 
-        // Error banner
-        if (errorMessage != null) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(errorColors.background)
-                        .border(1.dp, errorColors.border, RoundedCornerShape(12.dp))
-                        .padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ErrorOutline,
-                            contentDescription = null,
-                            tint = errorColors.text,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Falha ao processar arquivo",
-                                color = errorColors.text,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = errorMessage ?: "",
-                                color = errorColors.text,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                            Text(
-                                text = "Dica: certifique-se de que a planilha contém as colunas de data/missa e nomes, ou tente salvar como .xlsx.",
-                                color = errorColors.text.copy(alpha = 0.85f),
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 6.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { errorMessage = null },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Fechar aviso",
-                                tint = errorColors.text,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-            }
+            // Estados que não precisam de UI adicional aqui (Ocioso, Escaneando, Revisando, Importando)
+            is ImportacaoUiState.Ocioso -> {}
+            is ImportacaoUiState.Escaneando -> {}
+            is ImportacaoUiState.Revisando -> {}
+            is ImportacaoUiState.Importando -> {}
+            is ImportacaoUiState.ComplementandoMetadados -> {}
         }
 
         // Informative guidance box
@@ -575,7 +604,7 @@ fun ImportarEscalaScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Como funciona o processamento?",
+                            text = stringResource(R.string.importar_how_it_works),
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
@@ -583,9 +612,9 @@ fun ImportarEscalaScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "1. O sistema lê as tabelas ou textos identificando os nomes das igrejas (Ex: Santuário, Sagrado Coração, São José).\n" +
-                                "2. Associa datas, horários de missas e funções de coroinhas/acólitos.\n" +
-                                "3. Uma tela de confirmação é exibida para você revisar antes de salvar os dados no aplicativo.",
+                        text = stringResource(R.string.importar_help_step1) + "\n" +
+                                stringResource(R.string.importar_help_step2) + "\n" +
+                                stringResource(R.string.importar_help_step3),
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -594,23 +623,6 @@ fun ImportarEscalaScreen(
             }
             Spacer(modifier = Modifier.height(24.dp))
         }
-    }
-
-    // Confirmation & Preview Dialog (suporta importação individual ou lote de fotos por igreja)
-    if (parsedEscalasList.isNotEmpty()) {
-        PreviewMultiEscalaDialog(
-            escalasList = parsedEscalasList,
-            repository = repository,
-            onDismiss = { parsedEscalasList = emptyList() },
-            onItemSaved = { _, periodo, result ->
-                successResult = result
-                errorMessage = null
-                onImportSuccess(periodo)
-            },
-            onAllFinished = {
-                parsedEscalasList = emptyList()
-            }
-        )
     }
 }
 

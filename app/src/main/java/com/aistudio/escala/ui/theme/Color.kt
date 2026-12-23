@@ -78,6 +78,15 @@ val EscalaErrorText = EscalaErrorTextLight
 val EscalaSuccessBg = EscalaSuccessBgLight
 val EscalaSuccessText = EscalaSuccessTextLight
 
+// Warning Semantic Colors
+val EscalaWarningBgLight = Color(0xFFFFF8E1)
+val EscalaWarningTextLight = Color(0xFFF57F17)
+val EscalaWarningBgDark = Color(0xFF3E2F00)
+val EscalaWarningTextDark = Color(0xFFFFB74D)
+
+val EscalaWarningBg = EscalaWarningBgLight
+val EscalaWarningText = EscalaWarningTextLight
+
 data class StatusColor(val text: Color, val background: Color, val border: Color)
 
 fun getSuccessColor(isDark: Boolean): StatusColor {
@@ -108,6 +117,22 @@ fun getErrorColor(isDark: Boolean): StatusColor {
             text = EscalaErrorTextLight,
             background = EscalaErrorBgLight,
             border = Color(0xFFEA4335)
+        )
+    }
+}
+
+fun getWarningColor(isDark: Boolean): StatusColor {
+    return if (isDark) {
+        StatusColor(
+            text = EscalaWarningTextDark,
+            background = EscalaWarningBgDark,
+            border = Color(0xFFB48600)
+        )
+    } else {
+        StatusColor(
+            text = EscalaWarningTextLight,
+            background = EscalaWarningBgLight,
+            border = Color(0xFFF57F17)
         )
     }
 }

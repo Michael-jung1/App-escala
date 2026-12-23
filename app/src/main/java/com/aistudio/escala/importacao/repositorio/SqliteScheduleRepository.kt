@@ -3,6 +3,7 @@ package com.aistudio.escala.importacao.repositorio
 import android.content.ContentValues
 import android.content.Context
 import android.util.Log
+import com.aistudio.escala.R
 import com.aistudio.escala.data.DatabaseHelper
 import com.aistudio.escala.importacao.dados.ConflitoEscala
 import com.aistudio.escala.importacao.dados.LinhaEscala
@@ -12,7 +13,7 @@ import com.aistudio.escala.util.DateUtils
 import com.aistudio.escala.util.SearchUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.sqlcipher.database.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -77,6 +78,7 @@ class SqliteScheduleRepository(
 
         /**
          * Gera a referência do período com padrão de capitalização idêntico ao banco (ex: "Setembro de 2026").
+         * Versão para contextos sem acesso a resources (parsers, generators, etc.) - usa fallback hardcoded.
          */
         fun formatarPeriodoReferencia(isoDateStr: String): String {
             val localDate = try {
@@ -102,6 +104,36 @@ class SqliteScheduleRepository(
             }
 
             return "$nomeMes de ${localDate.year}"
+        }
+
+        /**
+         * Gera a referência do período usando recursos de string localizados (para UI).
+         */
+        fun formatarPeriodoReferencia(context: Context, isoDateStr: String): String {
+            val localDate = try {
+                LocalDate.parse(isoDateStr.trim(), ISO_DATE_FORMAT)
+            } catch (e: Exception) {
+                return context.getString(R.string.period_reference_fallback)
+            }
+
+            val monthResId = when (localDate.monthValue) {
+                1 -> R.string.month_january
+                2 -> R.string.month_february
+                3 -> R.string.month_march
+                4 -> R.string.month_april
+                5 -> R.string.month_may
+                6 -> R.string.month_june
+                7 -> R.string.month_july
+                8 -> R.string.month_august
+                9 -> R.string.month_september
+                10 -> R.string.month_october
+                11 -> R.string.month_november
+                12 -> R.string.month_december
+                else -> 0
+            }
+
+            val nomeMes = if (monthResId != 0) context.getString(monthResId) else ""
+            return context.getString(R.string.period_reference_format, nomeMes, localDate.year)
         }
 
         /**
@@ -178,14 +210,12 @@ class SqliteScheduleRepository(
 
         val db = databaseHelper.readableDatabase
 
-        // Analisa se alguma função precisa embutir horário devido a múltiplos horários
-        val mapaFuncoesHorarios = mapearNomesFuncoes(linhas)
-
         linhas.forEachIndexed { index, linha ->
             val dataServico = formatarDataServicoNativo(linha.data)
-            val nomeFuncaoResolvida = mapaFuncoesHorarios[linha] ?: linha.funcao.trim()
+            val nomeFuncaoOriginal = linha.funcao.trim()
+            val horario = linha.horario?.trim() ?: ""
 
-            // Consulta se já existe uma pessoa escalada nessa igreja, período, data e função
+            // Consulta se já existe uma pessoa escalada nessa igreja, período, data, função e horário
             val cursor = db.rawQuery(
                 """
                 SELECT escalacao.pessoa_nome
@@ -195,10 +225,11 @@ class SqliteScheduleRepository(
                 JOIN igreja ON igreja.id = periodo_escala.igreja_id
                 WHERE (igreja.nome = ? COLLATE NOCASE OR TRIM(igreja.nome) = TRIM(?))
                   AND posto.funcao = ? COLLATE NOCASE
+                  AND (posto.horario = ? OR posto.horario IS NULL OR posto.horario = '')
                   AND escalacao.data_servico = ? COLLATE NOCASE
                 LIMIT 1
                 """.trimIndent(),
-                arrayOf(linha.igreja.trim(), linha.igreja.trim(), nomeFuncaoResolvida, dataServico)
+                arrayOf(linha.igreja.trim(), linha.igreja.trim(), nomeFuncaoOriginal, horario, dataServico)
             )
 
             cursor.use { c ->
@@ -255,11 +286,12 @@ class SqliteScheduleRepository(
 
                 // 3. Processar cada linha litúrgica
                 for (linha in linhasDoGrupo) {
-                    val nomeFuncaoResolvida = mapaFuncoesHorarios[linha] ?: linha.funcao.trim()
+                    val nomeFuncaoOriginal = linha.funcao.trim()
+                    val horario = linha.horario?.trim() ?: ""
                     val dataServico = formatarDataServicoNativo(linha.data)
 
-                    // Obter ou criar Posto
-                    val postoId = obterOuCriarPosto(db, periodoId, nomeFuncaoResolvida)
+                    // Obter ou criar Posto (usa função original + horário separado)
+                    val postoId = obterOuCriarPosto(db, periodoId, nomeFuncaoOriginal, horario)
 
                     // Verificar existência prévia da escalação
                     val cursorExistente = db.rawQuery(
@@ -356,10 +388,11 @@ class SqliteScheduleRepository(
             val chave = Triple(linha.igreja.trim().lowercase(), refPeriodo, linha.funcao.trim().lowercase())
             val grupoMesmaFuncao = agrupado[chave] ?: emptyList()
 
-            val horariosDistintos = grupoMesmaFuncao.map { it.horario.trim() }.filter { it.isNotBlank() }.distinct()
+            val horariosDistintos = grupoMesmaFuncao.map { it.horario?.trim() ?: "" }.filter { it.isNotBlank() }.distinct()
 
-            if (horariosDistintos.size > 1 && linha.horario.isNotBlank()) {
-                resultado[linha] = "${linha.funcao.trim()} ${linha.horario.trim()}"
+            val horarioLimpo = linha.horario?.trim() ?: ""
+            if (horariosDistintos.size > 1 && horarioLimpo.isNotBlank()) {
+                resultado[linha] = "${linha.funcao.trim()} $horarioLimpo"
             } else {
                 resultado[linha] = linha.funcao.trim()
             }
@@ -426,14 +459,34 @@ class SqliteScheduleRepository(
     private fun obterOuCriarPosto(
         db: SQLiteDatabase,
         periodoId: Long,
-        funcao: String
+        funcao: String,
+        horario: String
     ): Long {
+        // Busca posto pela função E horário (para permitir mesma função com horários diferentes)
         val cursor = db.rawQuery(
-            "SELECT id FROM posto WHERE periodo_escala_id = ? AND funcao = ? COLLATE NOCASE LIMIT 1",
-            arrayOf(periodoId.toString(), funcao)
+            "SELECT id FROM posto WHERE periodo_escala_id = ? AND funcao = ? COLLATE NOCASE AND (horario = ? OR horario IS NULL OR horario = '') LIMIT 1",
+            arrayOf(periodoId.toString(), funcao, horario)
         )
         cursor.use { c ->
             if (c.moveToNext()) return c.getLong(0)
+        }
+
+        // Se não encontrou com esse horário, tenta buscar apenas pela função (migração de dados antigos)
+        // e atualiza o horário se estiver vazio
+        val cursorLegado = db.rawQuery(
+            "SELECT id FROM posto WHERE periodo_escala_id = ? AND funcao = ? COLLATE NOCASE LIMIT 1",
+            arrayOf(periodoId.toString(), funcao)
+        )
+        cursorLegado.use { c ->
+            if (c.moveToNext()) {
+                val postoId = c.getLong(0)
+                // Atualiza o horário se estiver vazio
+                if (horario.isNotBlank()) {
+                    val cv = ContentValues().apply { put("horario", horario) }
+                    db.update("posto", cv, "id = ?", arrayOf(postoId.toString()))
+                }
+                return postoId
+            }
         }
 
         // Determinar a próxima ordem_na_planilha (último + 1)
@@ -448,8 +501,26 @@ class SqliteScheduleRepository(
         val cv = ContentValues().apply {
             put("periodo_escala_id", periodoId)
             put("funcao", funcao)
+            put("horario", horario)
             put("ordem_na_planilha", proximaOrdem)
         }
         return db.insertOrThrow("posto", null, cv)
+    }
+
+    /**
+     * Retorna o conjunto de todas as funções (postos) já existentes no banco,
+     * para alinhamento de nomes canônicos no normalizador.
+     */
+    suspend fun listarFuncoesExistentes(): Set<String> = withContext(Dispatchers.IO) {
+        val funcoes = mutableSetOf<String>()
+        val db = databaseHelper.readableDatabase
+        val cursor = db.rawQuery("SELECT DISTINCT funcao FROM posto", null)
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val funcao = c.getString(0)
+                if (!funcao.isNullOrBlank()) funcoes.add(funcao.trim())
+            }
+        }
+        funcoes
     }
 }

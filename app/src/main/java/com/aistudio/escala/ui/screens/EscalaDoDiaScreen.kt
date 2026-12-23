@@ -56,17 +56,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.aistudio.escala.R
 import com.aistudio.escala.data.DataDisponivel
 import com.aistudio.escala.data.EscalacaoDia
 import com.aistudio.escala.data.EscalaRepository
@@ -77,9 +81,203 @@ import com.aistudio.escala.util.DateUtils
 import com.aistudio.escala.util.PreferencesManager
 import com.aistudio.escala.util.SearchUtils
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
+
+/**
+ * Estado consolidado do fallback (Cenário B).
+ * Substitui 4 variáveis acopladas por um modelo único e seguro.
+ */
+data class FallbackState(
+    val isActive: Boolean = false,
+    val dateServico: String? = null,
+    val localDate: LocalDate? = null,
+    val duties: List<EscalacaoDia>? = null
+) {
+    companion object {
+        val Empty = FallbackState()
+    }
+}
+
+/**
+ * Componente reutilizável para renderizar um accordion de igreja com destaque no usuário ativo.
+ * Usado tanto no Cenário A (data selecionada) quanto no Fallback (próxima escala futura).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChurchAccordion(
+    churchName: String,
+    churchDuties: List<EscalacaoDia>,
+    activeUser: String,
+    isSelectedDatePast: Boolean,
+    isFallback: Boolean = false,
+    collapsedChurches: Set<String>,
+    onToggleCollapse: (String) -> Unit,
+    keyPrefix: String = ""
+) {
+    val collapseKey = if (keyPrefix.isNotBlank()) "$keyPrefix$churchName" else churchName
+    val isCollapsed = collapsedChurches.contains(collapseKey)
+
+    // Cores adaptadas para passado vs futuro e cenário normal vs fallback
+    val headerBackground = if (isSelectedDatePast) {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    } else if (isFallback) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    val borderColor = if (isSelectedDatePast) {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+    }
+    val iconTint = if (isSelectedDatePast) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+    val highlightBackground = if (isSelectedDatePast) {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    }
+    val highlightBorder = if (isSelectedDatePast) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isSelectedDatePast) Modifier.alpha(0.65f) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+    ) {
+        Column {
+            // Accordion Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerBackground)
+                    .clickable {
+                        onToggleCollapse(collapseKey)
+                    }
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Place,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = churchName,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Escala completa (${churchDuties.size} ${if (churchDuties.size == 1) "integrante" else "integrantes"})",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isCollapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = if (isCollapsed) "Expandir" else "Recolher",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Accordion Body: Exibe a escala COMPLETA com DESTAQUE no nome pesquisado
+            AnimatedVisibility(visible = !isCollapsed) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                    churchDuties.forEachIndexed { index, duty ->
+                        key(duty.escalacaoId) {
+                            val isPersonHighlighted = SearchUtils.correspondeBusca(duty.pessoa, activeUser)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .then(
+                                        if (isPersonHighlighted) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(highlightBackground)
+                                                .border(1.dp, highlightBorder, RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 10.dp, vertical = 9.dp)
+                                        } else {
+                                            Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                                        }
+                                    ),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = DateUtils.normalizarFuncao(duty.funcao),
+                                        fontSize = 13.sp,
+                                        color = if (isPersonHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isPersonHighlighted) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = duty.pessoa,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isPersonHighlighted) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isPersonHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (isPersonHighlighted) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Destaque",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (index < churchDuties.size - 1 && !isPersonHighlighted) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +292,7 @@ fun EscalaDoDiaScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
     val today = LocalDate.now()
 
     val activeUser = userFilter.ifBlank { preferencesManager.nomeUsuario ?: "" }.trim()
@@ -109,17 +308,17 @@ fun EscalaDoDiaScreen(
     var selectedDateServico by remember { mutableStateOf<String>("") }
 
     var churches by remember { mutableStateOf<List<String>>(emptyList()) }
-    var selectedChurchFilter by remember { mutableStateOf("Todas as igrejas") }
+    var selectedChurchFilter by remember { mutableStateOf("") }
     var isFilterMenuExpanded by remember { mutableStateOf(false) }
 
     var dayDuties by remember { mutableStateOf<List<EscalacaoDia>?>(null) }
-    var fallbackDateServico by remember { mutableStateOf<String?>(null) }
-    var fallbackLocalDate by remember { mutableStateOf<LocalDate?>(null) }
-    var fallbackDuties by remember { mutableStateOf<List<EscalacaoDia>?>(null) }
-    var isFallbackActive by remember { mutableStateOf(false) }
+    var fallbackState by remember { mutableStateOf<FallbackState>(FallbackState.Empty) }
 
     var isLoading by remember { mutableStateOf(false) }
     var collapsedChurches by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // Token para evitar race conditions no LaunchedEffect(activeUser, dataVersion)
+    val dataLoadToken = remember { java.util.concurrent.atomic.AtomicInteger(0) }
 
     // Synchronize local search input when activeUser changes externally
     LaunchedEffect(activeUser) {
@@ -133,65 +332,79 @@ fun EscalaDoDiaScreen(
         allPeople = repository.getPessoas()
     }
 
-    // Debounce search input: automatically filters calendar & duty list without lagging typing
-    LaunchedEffect(searchInput) {
-        val query = searchInput.trim()
-        if (query.length >= 2) {
-            delay(300L)
-            if (query != activeUser) {
-                val resolved = SearchUtils.encontrarMelhorPessoa(allPeople, query) ?: query
-                onUserFilterChanged(resolved)
-            }
-        } else if (query.isEmpty() && activeUser.isNotEmpty()) {
-            onClearUserFilter()
-        }
+    // Initialize filter strings that need context
+    LaunchedEffect(Unit) {
+        selectedChurchFilter = context.getString(R.string.escala_dia_filter_all)
     }
+
+    // Debounce real do searchInput usando snapshotFlow (substitui delay(300L) frágil)
+    LaunchedEffect(searchInput, allPeople) {
+        snapshotFlow { searchInput }
+            .map { it.trim() }
+            .distinctUntilChanged()
+            .debounce(300)
+            .collect { query ->
+                if (query.length >= 2) {
+                    if (query != activeUser) {
+                        val resolved = SearchUtils.encontrarMelhorPessoa(allPeople, query) ?: query
+                        onUserFilterChanged(resolved)
+                    }
+                } else if (query.isEmpty() && activeUser.isNotEmpty()) {
+                    onClearUserFilter()
+                }
+            }
+    }
+
+    // Job ativo para cancelamento
+    var activeLoadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun loadScheduleForDate(dateServico: String, targetDate: LocalDate?) {
         isLoading = true
-        coroutineScope.launch {
-            val duties = repository.getEscalaDoDia(dateServico)
-            dayDuties = duties
+        activeLoadJob?.cancel()
+        activeLoadJob = coroutineScope.launch {
+            try {
+                val duties = repository.getEscalaDoDia(dateServico)
+                dayDuties = duties
 
-            // Regra Cenário B (Fallback):
-            // Se houver um usuário filtrado e neste dia o usuário NÃO estiver escalado,
-            // ou se a lista estiver vazia para ele, busca e exibe automaticamente a próxima escala futura.
-            if (activeUser.isNotBlank()) {
-                val userServesHere = duties.any { SearchUtils.correspondeBusca(it.pessoa, activeUser) }
-                if (!userServesHere) {
-                    val userDuties = repository.getEscalaPessoa(activeUser, apenasFuturas = false)
-                    val currentDate = LocalDate.now()
-                    val futureDuty = userDuties.filter { duty ->
-                        duty.localDate != null && (duty.localDate >= currentDate)
-                    }.minByOrNull { it.localDate!! } ?: userDuties.filter { duty ->
-                        duty.localDate != null && (targetDate == null || duty.localDate > targetDate) && (duty.localDate >= currentDate)
-                    }.minByOrNull { it.localDate!! }
+                // Regra Cenário B (Fallback):
+                // Se houver um usuário filtrado e neste dia o usuário NÃO estiver escalado,
+                // ou se a lista estiver vazia para ele, busca e exibe automaticamente a próxima escala futura.
+                if (activeUser.isNotBlank()) {
+                    val userServesHere = duties.any { SearchUtils.correspondeBusca(it.pessoa, activeUser) }
+                    if (!userServesHere) {
+                        val userDuties = repository.getEscalaPessoa(activeUser, apenasFuturas = false)
+                        val currentDate = LocalDate.now()
+                        // Filtrar duties com localDate não-nulo; !! é seguro aqui pois já filtramos
+                        val futureCandidates = userDuties.filter { it.localDate != null && it.localDate!! >= currentDate }
+                        val futureDuty = futureCandidates.minByOrNull { it.localDate!! }
+                            ?: userDuties.filter { duty ->
+                                duty.localDate != null && (targetDate == null || (duty.localDate!! > targetDate && duty.localDate!! >= currentDate))
+                            }.minByOrNull { it.localDate!! }
 
-                    if (futureDuty != null && futureDuty.data.isNotBlank()) {
-                        fallbackDateServico = futureDuty.data
-                        fallbackLocalDate = futureDuty.localDate
-                        fallbackDuties = repository.getEscalaDoDia(futureDuty.data)
-                        isFallbackActive = true
+                        if (futureDuty != null && futureDuty.data.isNotBlank()) {
+                            val fallbackDutiesResult = repository.getEscalaDoDia(futureDuty.data)
+                            fallbackState = FallbackState(
+                                isActive = true,
+                                dateServico = futureDuty.data,
+                                localDate = futureDuty.localDate,
+                                duties = fallbackDutiesResult
+                            )
+                        } else {
+                            fallbackState = FallbackState.Empty
+                        }
                     } else {
-                        fallbackDateServico = null
-                        fallbackLocalDate = null
-                        fallbackDuties = null
-                        isFallbackActive = false
+                        fallbackState = FallbackState.Empty
                     }
                 } else {
-                    fallbackDateServico = null
-                    fallbackLocalDate = null
-                    fallbackDuties = null
-                    isFallbackActive = false
+                    fallbackState = FallbackState.Empty
                 }
-            } else {
-                fallbackDateServico = null
-                fallbackLocalDate = null
-                fallbackDuties = null
-                isFallbackActive = false
+            } catch (e: Exception) {
+                dayDuties = emptyList()
+                fallbackState = FallbackState.Empty
+            } finally {
+                isLoading = false
+                activeLoadJob = null
             }
-
-            isLoading = false
         }
     }
 
@@ -211,52 +424,81 @@ fun EscalaDoDiaScreen(
         onClearUserFilter()
     }
 
+    // Cleanup ao descartar a composição
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            activeLoadJob?.cancel()
+        }
+    }
+
     // React whenever activeUser or dataVersion updates
     LaunchedEffect(activeUser, dataVersion) {
-        val igrejas = repository.getIgrejas().map { it.nome }
-        churches = listOf("Todas as igrejas") + igrejas
+        val currentToken = dataLoadToken.incrementAndGet()
+        val currentLoadJob = coroutineScope.launch {
+            try {
+                val igrejas = repository.getIgrejas().map { it.nome }
+                // Check token before mutating state
+                if (currentToken != dataLoadToken.get()) return@launch
+                churches = listOf(context.getString(R.string.escala_dia_filter_all)) + igrejas
 
-        val dates = repository.getDatasDisponiveis()
-        availableDates = dates
-        val allLocalDates = dates.mapNotNull { it.localDate }.toSet()
+                val dates = repository.getDatasDisponiveis()
+                if (currentToken != dataLoadToken.get()) return@launch
+                availableDates = dates
+                val allLocalDates = dates.mapNotNull { it.localDate }.toSet()
 
-        if (activeUser.isNotBlank()) {
-            val userDuties = repository.getEscalaPessoa(activeUser, apenasFuturas = false)
-            val userDates = userDuties.mapNotNull { it.localDate }.toSet()
-            userSpecificDates = userDates
-            // Regras de Renderização: Calendário destaca os dias em que o nome está escalado
-            serviceDatesSet = userDates
+                if (activeUser.isNotBlank()) {
+                    val userDuties = repository.getEscalaPessoa(activeUser, apenasFuturas = false)
+                    if (currentToken != dataLoadToken.get()) return@launch
+                    val userDates = userDuties.mapNotNull { it.localDate }.toSet()
+                    userSpecificDates = userDates
+                    // Regras de Renderização: Calendário destaca os dias em que o nome está escalado
+                    serviceDatesSet = userDates
 
-            // Auto-seleciona a próxima escala futura do usuário se o dia atual não for de escala dele
-            val currentSelected = selectedLocalDate
-            if (userDates.isNotEmpty() && (currentSelected == null || !userDates.contains(currentSelected))) {
-                val nextDate = userDates.filter { it >= today }.minOrNull() ?: userDates.minOrNull()
-                if (nextDate != null) {
-                    selectedLocalDate = nextDate
-                    val match = dates.firstOrNull { it.localDate == nextDate }
-                    val ds = match?.dataServico ?: ""
-                    selectedDateServico = ds
-                    loadScheduleForDate(ds, nextDate)
-                    return@LaunchedEffect
+                    // Auto-seleciona a próxima escala futura do usuário se o dia atual não for de escala dele
+                    val currentSelected = selectedLocalDate
+                    if (userDates.isNotEmpty() && (currentSelected == null || !userDates.contains(currentSelected))) {
+                        val nextDate = userDates.filter { it >= today }.minOrNull() ?: userDates.minOrNull()
+                        if (nextDate != null) {
+                            selectedLocalDate = nextDate
+                            val match = dates.firstOrNull { it.localDate == nextDate }
+                            val ds = match?.dataServico ?: ""
+                            selectedDateServico = ds
+                            loadScheduleForDate(ds, nextDate)
+                            return@launch
+                        }
+                    }
+                } else {
+                    if (currentToken != dataLoadToken.get()) return@launch
+                    userSpecificDates = null
+                    // All dates with scale
+                    serviceDatesSet = allLocalDates
+                }
+
+                val allDatesList = dates.mapNotNull { it.localDate }
+                val relevantFallback = allDatesList.filter { it >= today }.minOrNull()
+                    ?: allDatesList.maxOrNull()
+                    ?: today
+
+                if (currentToken != dataLoadToken.get()) return@launch
+                val initialDateObj = selectedLocalDate ?: relevantFallback
+                selectedLocalDate = initialDateObj
+                val match = dates.firstOrNull { it.localDate == initialDateObj }
+                val dateServico = match?.dataServico ?: DateUtils.formatarDataExtenso(initialDateObj)
+                selectedDateServico = dateServico
+                loadScheduleForDate(dateServico, initialDateObj)
+            } catch (e: Exception) {
+                if (currentToken == dataLoadToken.get()) {
+                    // Em caso de erro, garante estado consistente
+                    availableDates = emptyList()
+                    churches = listOf(context.getString(R.string.escala_dia_filter_all))
+                    userSpecificDates = null
+                    serviceDatesSet = emptySet()
+                    dayDuties = emptyList()
+                    isLoading = false
                 }
             }
-        } else {
-            userSpecificDates = null
-            // All dates with scale
-            serviceDatesSet = allLocalDates
         }
-
-        val allDatesList = dates.mapNotNull { it.localDate }
-        val relevantFallback = allDatesList.filter { it >= today }.minOrNull()
-            ?: allDatesList.maxOrNull()
-            ?: today
-
-        val initialDateObj = selectedLocalDate ?: relevantFallback
-        selectedLocalDate = initialDateObj
-        val match = dates.firstOrNull { it.localDate == initialDateObj }
-        val dateServico = match?.dataServico ?: DateUtils.formatarDataExtenso(initialDateObj)
-        selectedDateServico = dateServico
-        loadScheduleForDate(dateServico, initialDateObj)
+        // Não precisa cancelar aqui pois o LaunchedEffect re-executa quando keys mudam
     }
 
     val isSelectedDatePast = selectedLocalDate?.let { DateUtils.isDataPassada(it, today) } ?: false
@@ -390,15 +632,18 @@ fun EscalaDoDiaScreen(
                         val datesInMonth = availableDates.filter { it.localDate != null && YearMonth.from(it.localDate) == newYearMonth }
                         val userDatesInMonth = userSpecificDates?.filter { YearMonth.from(it) == newYearMonth }
 
+                        // Extrair datas não-nulas uma vez
+                        val datesInMonthNonNull = datesInMonth.mapNotNull { it.localDate }
+
                         val targetDate = if (datesInMonth.isNotEmpty()) {
                             val bestUserDate = if (!userDatesInMonth.isNullOrEmpty()) {
                                 userDatesInMonth.filter { it >= today }.minOrNull() ?: userDatesInMonth.minOrNull()
                             } else null
 
                             bestUserDate
-                                ?: datesInMonth.mapNotNull { it.localDate }.filter { it >= today }.minOrNull()
-                                ?: datesInMonth.mapNotNull { it.localDate }.minOrNull()
-                                ?: datesInMonth.first().localDate!!
+                                ?: datesInMonthNonNull.filter { it >= today }.minOrNull()
+                                ?: datesInMonthNonNull.minOrNull()
+                                ?: datesInMonthNonNull.first()
                         } else {
                             if (YearMonth.from(today) == newYearMonth) today else newYearMonth.atDay(1)
                         }
@@ -556,375 +801,105 @@ fun EscalaDoDiaScreen(
 
                     items(fullDutiesByChurch.keys.toList(), key = { it }) { churchName ->
                         val churchDuties = fullDutiesByChurch[churchName] ?: emptyList()
-                        val isCollapsed = collapsedChurches.contains(churchName)
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(if (isSelectedDatePast) Modifier.alpha(0.65f) else Modifier)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .border(
-                                    1.dp,
-                                    if (isSelectedDatePast) MaterialTheme.colorScheme.outline.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                    RoundedCornerShape(12.dp)
-                                )
-                        ) {
-                            Column {
-                                // Accordion Header
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(
-                                            if (isSelectedDatePast) {
-                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                                            } else {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                            }
-                                        )
-                                        .clickable {
-                                            collapsedChurches = if (isCollapsed) {
-                                                collapsedChurches - churchName
-                                            } else {
-                                                collapsedChurches + churchName
-                                            }
-                                        }
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Place,
-                                            contentDescription = null,
-                                            tint = if (isSelectedDatePast) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Column {
-                                            Text(
-                                                text = churchName,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "Escala completa (${churchDuties.size} ${if (churchDuties.size == 1) "integrante" else "integrantes"})",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isCollapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                                            contentDescription = if (isCollapsed) "Expandir" else "Recolher",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                // Accordion Body: Exibe a escala COMPLETA com DESTAQUE no nome pesquisado
-                                AnimatedVisibility(visible = !isCollapsed) {
-                                    Column {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                                        churchDuties.forEachIndexed { index, duty ->
-                                            key(duty.escalacaoId) {
-                                                val isPersonHighlighted = SearchUtils.correspondeBusca(duty.pessoa, activeUser)
-
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    .then(
-                                                        if (isPersonHighlighted) {
-                                                            Modifier
-                                                                .clip(RoundedCornerShape(8.dp))
-                                                                .background(
-                                                                    if (isSelectedDatePast) {
-                                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                                                    }
-                                                                )
-                                                                .border(
-                                                                    1.dp,
-                                                                    if (isSelectedDatePast) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
-                                                                    RoundedCornerShape(8.dp)
-                                                                )
-                                                                .padding(horizontal = 10.dp, vertical = 9.dp)
-                                                        } else {
-                                                            Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
-                                                        }
-                                                    ),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = DateUtils.normalizarFuncao(duty.funcao),
-                                                        fontSize = 13.sp,
-                                                        color = if (isPersonHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        fontWeight = if (isPersonHighlighted) FontWeight.Bold else FontWeight.Medium
-                                                    )
-                                                }
-
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = duty.pessoa,
-                                                        fontSize = 14.sp,
-                                                        fontWeight = if (isPersonHighlighted) FontWeight.Bold else FontWeight.Normal,
-                                                        color = if (isPersonHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    if (isPersonHighlighted) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(4.dp))
-                                                                .background(MaterialTheme.colorScheme.primary)
-                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = "Destaque",
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = MaterialTheme.colorScheme.onPrimary
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            if (index < churchDuties.size - 1 && !isPersonHighlighted) {
-                                                HorizontalDivider(
-                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                                )
-                                            }
-                                            }
-                                        }
-                                    }
+                        ChurchAccordion(
+                            churchName = churchName,
+                            churchDuties = churchDuties,
+                            activeUser = activeUser,
+                            isSelectedDatePast = isSelectedDatePast,
+                            isFallback = false,
+                            collapsedChurches = collapsedChurches,
+                            onToggleCollapse = { key ->
+                                collapsedChurches = if (collapsedChurches.contains(key)) {
+                                    collapsedChurches - key
+                                } else {
+                                    collapsedChurches + key
                                 }
                             }
-                        }
+                        )
                     }
                 } else {
                     // Cenário B (Fallback - Data sem escala para o nome ou Dia Atual):
                     // A lista não deve ficar vazia. Ela busca e exibe automaticamente a próxima escala futura.
-                    item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("fallback_user_schedule_banner"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                        ) {
-                            Column(
+                    run {
+                        item {
+                            Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .testTag("fallback_user_schedule_banner"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.CalendarToday,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "$activeUser não possui escala na data selecionada",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                                Text(
-                                    text = if (isFallbackActive && fallbackLocalDate != null) {
-                                        "Exibindo automaticamente a próxima escala futura em ${DateUtils.formatarDataExtenso(fallbackLocalDate!!)}:"
-                                    } else {
-                                        "Nenhuma próxima escala futura encontrada para $activeUser."
-                                    },
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarToday,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.escala_dia_no_schedule_for_user, activeUser),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    Text(
+                                        text = if (fallbackState.isActive) {
+                                            val fbDate = fallbackState.localDate
+                                            if (fbDate != null) {
+                                                stringResource(R.string.escala_dia_fallback_next, DateUtils.formatarDataExtenso(fbDate))
+                                            } else {
+                                                stringResource(R.string.escala_dia_no_future, activeUser)
+                                            }
+                                        } else {
+                                            stringResource(R.string.escala_dia_no_future, activeUser)
+                                        },
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Se houver próxima escala encontrada no fallback, exibe a escala completa das igrejas onde serve!
-                    val activeFallbackDuties = fallbackDuties ?: emptyList()
-                    val matchingFallback = activeFallbackDuties.filter { SearchUtils.correspondeBusca(it.pessoa, activeUser) }
+                        // Se houver próxima escala encontrada no fallback, exibe a escala completa das igrejas onde serve!
+                        val activeFallbackDuties = fallbackState.duties ?: emptyList()
+                        val matchingFallback = activeFallbackDuties.filter { SearchUtils.correspondeBusca(it.pessoa, activeUser) }
 
-                    if (matchingFallback.isNotEmpty()) {
-                        val fallbackChurchesWhereUserServes = matchingFallback.map { it.igreja }.toSet()
-                        val fullFallbackDutiesByChurch = activeFallbackDuties
-                            .filter { fallbackChurchesWhereUserServes.contains(it.igreja) }
-                            .groupBy { it.igreja }
+                        if (matchingFallback.isNotEmpty()) {
+                            val fallbackChurchesWhereUserServes = matchingFallback.map { it.igreja }.toSet()
+                            val fullFallbackDutiesByChurch = activeFallbackDuties
+                                .filter { fallbackChurchesWhereUserServes.contains(it.igreja) }
+                                .groupBy { it.igreja }
 
-                        items(fullFallbackDutiesByChurch.keys.toList(), key = { it }) { churchName ->
-                            val churchDuties = fullFallbackDutiesByChurch[churchName] ?: emptyList()
-                            val isCollapsed = collapsedChurches.contains("fallback_$churchName")
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surface)
-                                    .border(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                                        RoundedCornerShape(12.dp)
-                                    )
-                            ) {
-                                Column {
-                                    // Accordion Header
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                                            .clickable {
-                                                val key = "fallback_$churchName"
-                                                collapsedChurches = if (isCollapsed) {
-                                                    collapsedChurches - key
-                                                } else {
-                                                    collapsedChurches + key
-                                                }
-                                            }
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Place,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Column {
-                                                Text(
-                                                    text = churchName,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = "Próxima escala (${churchDuties.size} ${if (churchDuties.size == 1) "integrante" else "integrantes"})",
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
+                            items(fullFallbackDutiesByChurch.keys.toList(), key = { it }) { churchName ->
+                                val churchDuties = fullFallbackDutiesByChurch[churchName] ?: emptyList()
+                                ChurchAccordion(
+                                    churchName = churchName,
+                                    churchDuties = churchDuties,
+                                    activeUser = activeUser,
+                                    isSelectedDatePast = false,
+                                    isFallback = true,
+                                    collapsedChurches = collapsedChurches,
+                                    onToggleCollapse = { key ->
+                                        collapsedChurches = if (collapsedChurches.contains(key)) {
+                                            collapsedChurches - key
+                                        } else {
+                                            collapsedChurches + key
                                         }
-
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isCollapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                                                contentDescription = if (isCollapsed) "Expandir" else "Recolher",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-
-                                    // Accordion Body: Exibe a escala COMPLETA da igreja com DESTAQUE no nome pesquisado
-                                    AnimatedVisibility(visible = !isCollapsed) {
-                                        Column {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                                            churchDuties.forEachIndexed { index, duty ->
-                                                key(duty.escalacaoId) {
-                                                    val isPersonHighlighted = SearchUtils.correspondeBusca(duty.pessoa, activeUser)
-
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                                        .then(
-                                                            if (isPersonHighlighted) {
-                                                                Modifier
-                                                                    .clip(RoundedCornerShape(8.dp))
-                                                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-                                                                    .border(
-                                                                        1.dp,
-                                                                        MaterialTheme.colorScheme.primary,
-                                                                        RoundedCornerShape(8.dp)
-                                                                    )
-                                                                    .padding(horizontal = 10.dp, vertical = 9.dp)
-                                                            } else {
-                                                                Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
-                                                            }
-                                                        ),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = DateUtils.normalizarFuncao(duty.funcao),
-                                                            fontSize = 13.sp,
-                                                            color = if (isPersonHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            fontWeight = if (isPersonHighlighted) FontWeight.Bold else FontWeight.Medium
-                                                        )
-                                                    }
-
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = duty.pessoa,
-                                                            fontSize = 14.sp,
-                                                            fontWeight = if (isPersonHighlighted) FontWeight.Bold else FontWeight.Normal,
-                                                            color = if (isPersonHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                        if (isPersonHighlighted) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .clip(RoundedCornerShape(4.dp))
-                                                                    .background(MaterialTheme.colorScheme.primary)
-                                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            ) {
-                                                                Text(
-                                                                    text = "Destaque",
-                                                                    fontSize = 10.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = MaterialTheme.colorScheme.onPrimary
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-
-                                                if (index < churchDuties.size - 1 && !isPersonHighlighted) {
-                                                    HorizontalDivider(
-                                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                                    )
-                                                }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                    },
+                                    keyPrefix = "fallback_"
+                                )
                             }
                         }
                     }
@@ -934,7 +909,7 @@ fun EscalaDoDiaScreen(
                 if (duties.isEmpty()) {
                     item {
                         Text(
-                            text = "Nenhuma escalação encontrada para essa data.",
+                            text = stringResource(R.string.escala_dia_no_schedule_for_date),
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 16.dp)
@@ -943,13 +918,13 @@ fun EscalaDoDiaScreen(
                 } else {
                     val groupedByChurch = duties.groupBy { it.igreja }
                     val filteredChurches = groupedByChurch.keys.filter { churchName ->
-                        selectedChurchFilter == "Todas as igrejas" || churchName == selectedChurchFilter
+                        selectedChurchFilter == context.getString(R.string.escala_dia_filter_all) || churchName == selectedChurchFilter
                     }
 
                     if (filteredChurches.isEmpty()) {
                         item {
                             Text(
-                                text = "Essa igreja não tem escalação nessa data.",
+                                text = stringResource(R.string.escala_dia_no_schedule_for_church_date),
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 16.dp)

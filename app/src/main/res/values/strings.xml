@@ -1,3 +1,391 @@
 <resources>
+    <!-- App name -->
     <string name="app_name">Escala</string>
+
+    <!-- General / Common -->
+    <string name="error_generic">Ocorreu um erro inesperado.</string>
+    <string name="loading">Carregando…</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancelar</string>
+    <string name="save">Salvar</string>
+    <string name="edit">Editar</string>
+    <string name="delete">Excluir</string>
+    <string name="confirm">Confirmar</string>
+    <string name="yes">Sim</string>
+    <string name="no">Não</string>
+    <string name="close">Fechar</string>
+    <string name="done">Concluído</string>
+    <string name="retry">Tentar novamente</string>
+    <string name="skip">Pular</string>
+    <string name="next">Próximo</string>
+    <string name="previous">Anterior</string>
+
+    <!-- Navigation / Tabs -->
+    <string name="tab_minha_escala">Minha Escala</string>
+    <string name="tab_escala_dia">Escala do Dia</string>
+    <string name="tab_importar">Importar</string>
+    <string name="tab_coordenador">Coordenador</string>
+
+    <!-- Minha Escala Screen -->
+    <string name="minha_escala_title">Minha Escala</string>
+    <string name="minha_escala_search_hint">Digite seu nome como aparece na escala</string>
+    <string name="minha_escala_search_placeholder">Seu nome</string>
+    <string name="minha_escala_no_results">Nenhuma escalação encontrada para \"%1$s\".</string>
+    <string name="minha_escala_no_results_current">Nenhuma escalação encontrada para \"%1$s\".</string>
+    <string name="minha_escala_name_not_found">Não encontramos ninguém com o nome \"%1$s\" na escala. Verifique a grafia ou selecione uma das opções sugeridas.</string>
+    <string name="minha_escala_next_heading">Próxima escalação de %1$s</string>
+    <string name="minha_escala_no_upcoming">Sem próximas escalações</string>
+    <string name="minha_escala_all_completed">%1$s não tem escalas futuras pendentes. Todas as %2$d escalas já foram concluídas.</string>
+    <string name="minha_escala_upcoming_tab">Próximas</string>
+    <string name="minha_escala_completed_tab">Concluídas</string>
+    <string name="minha_escala_upcoming_count">Próximas (%1$d)</string>
+    <string name="minha_escala_history_count">Histórico (%1$d)</string>
+    <string name="minha_escala_no_upcoming_for_user">Nenhuma próxima escala encontrada para %1$s.</string>
+    <string name="minha_escala_no_history">Nenhuma escala registrada no histórico.</string>
+    <string name="minha_escala_view_history">Ver %1$d escalas no Histórico</string>
+    <string name="minha_escala_view_history_short">Ver histórico (%1$d)</string>
+    <string name="minha_escala_subtitle">Minha escala</string>
+    <string name="minha_escala_title_full">Onde e quando eu sirvo</string>
+    <string name="minha_escala_search_placeholder_example">Digite seu nome (ex: Michael)</string>
+    <string name="minha_escala_view_calendar">Ver datas de %1$s no Calendário</string>
+    <string name="minha_escala_calendar_button">Calendário</string>
+    <string name="minha_escala_all_count">Todas (%1$d)</string>
+    <string name="minha_escala_today">Hoje</string>
+    <string name="minha_escala_empty_state">Digite seu nome como aparece na escala para ver seus próximos dias de serviço.</string>
+    <string name="minha_escala_search_error">Erro ao buscar: %1$s</string>
+    <string name="minha_escala_refresh_people">Atualizar lista de pessoas</string>
+
+    <!-- Escala do Dia Screen -->
+    <string name="escala_dia_title">Escala do Dia</string>
+    <string name="escala_dia_no_schedule_for_user">%1$s não possui escala na data selecionada</string>
+    <string name="escala_dia_fallback_next">Exibindo automaticamente a próxima escala futura em %1$s:</string>
+    <string name="escala_dia_no_future">Nenhuma próxima escala futura encontrada para %1$s.</string>
+    <string name="escala_dia_church_heading">Próxima escala (%1$d %2$s)</string>
+    <string name="escala_dia_integrante_singular">integrante</string>
+    <string name="escala_dia_integrante_plural">integrantes</string>
+    <string name="escala_dia_no_schedule_for_date">Nenhuma escalação encontrada para essa data.</string>
+    <string name="escala_dia_no_schedule_for_church_date">Essa igreja não tem escalação nessa data.</string>
+    <string name="escala_dia_filter_all">Todas</string>
+    <string name="escala_dia_filter_sao_jose">São José</string>
+    <string name="escala_dia_filter_sagrado">Sagrado</string>
+    <string name="escala_dia_filter_perpetuo">Perpétuo Socorro</string>
+    <string name="escala_dia_show_past">Ver passados</string>
+    <string name="escala_dia_show_future">Ver futuros</string>
+
+    <!-- Calendar Component -->
+    <string name="calendar_month_january">Janeiro</string>
+    <string name="calendar_month_february">Fevereiro</string>
+    <string name="calendar_month_march">Março</string>
+    <string name="calendar_month_april">Abril</string>
+    <string name="calendar_month_may">Maio</string>
+    <string name="calendar_month_june">Junho</string>
+    <string name="calendar_month_july">Julho</string>
+    <string name="calendar_month_august">Agosto</string>
+    <string name="calendar_month_september">Setembro</string>
+    <string name="calendar_month_october">Outubro</string>
+    <string name="calendar_month_november">Novembro</string>
+    <string name="calendar_month_december">Dezembro</string>
+    <string name="calendar_prev_month">Mês anterior</string>
+    <string name="calendar_next_month">Próximo mês</string>
+    <string name="calendar_day_sunday">Dom</string>
+    <string name="calendar_day_monday">Seg</string>
+    <string name="calendar_day_tuesday">Ter</string>
+    <string name="calendar_day_wednesday">Qua</string>
+    <string name="calendar_day_thursday">Qui</string>
+    <string name="calendar_day_friday">Sex</string>
+    <string name="calendar_day_saturday">Sáb</string>
+
+    <!-- Importar Escala Screen -->
+    <string name="importar_title">Importar Escala</string>
+    <string name="importar_scale_update">Atualização de escalas</string>
+    <string name="importar_filter_format">Filtrar por formato específico:</string>
+    <string name="importar_tip_valid_file">Dica: certifique-se de que o arquivo contém dados de escala válidos.</string>
+    <string name="importar_result_summary">%1$d escalações processadas (%2$d novas, %3$d atualizadas, %4$d substituídas).</string>
+    <string name="importar_help_step1">1. O sistema lê as tabelas ou textos identificando os nomes das igrejas (Ex: Santuário, Sagrado Coração, São José).</string>
+    <string name="importar_help_step2">2. Associa datas, horários de missas e funções de coroinhas/acólitos.</string>
+    <string name="importar_help_step3">3. Uma tela de revisão é exibida para você conferir e corrigir antes de salvar os dados no aplicativo.</string>
+    <string name="importar_state_scanning">Escaneando…</string>
+    <string name="importar_state_processing">Processando…</string>
+    <string name="importar_state_reviewing">Revisando…</string>
+    <string name="importar_state_importing">Importando…</string>
+    <string name="importar_state_completed">Concluído</string>
+    <string name="importar_state_error">Erro</string>
+    <string name="importar_ocr_local">Executando OCR local…</string>
+    <string name="importar_select_images">Selecionar imagens</string>
+    <string name="importar_select_files">Selecionar arquivos</string>
+    <string name="importar_camera">Câmera</string>
+    <string name="importar_gallery">Galeria</string>
+    <string name="importar_file_picker">Seletor de arquivos</string>
+    <string name="importar_import_monthly">Importar Escala Mensal</string>
+    <string name="importar_subtitle">Envie a planilha ou documento com a nova escala mensal para atualizar o sistema para todas as comunidades.</string>
+    <string name="importar_select_file">Selecione o arquivo da escala</string>
+    <string name="importar_supported_formats">Suporte para fotos/imagens (.jpg, .png), planilhas Excel (.xlsx), documentos PDF (.pdf) e listas CSV/Texto (.txt)</string>
+    <string name="importar_format_photos">Fotos / Imagens</string>
+    <string name="importar_format_excel">Excel (.xlsx)</string>
+    <string name="importar_format_pdf">PDF (.pdf)</string>
+    <string name="importar_format_csv">CSV / TXT</string>
+    <string name="importar_browse_device">Procurar Arquivo no Dispositivo</string>
+    <string name="importar_error_title">Falha ao processar arquivo</string>
+    <string name="importar_success_title">Escala importada com sucesso!</string>
+    <string name="importar_how_it_works">Como funciona o processamento?</string>
+    <string name="importar_title_liturgica">Importar Escala Litúrgica</string>
+    <string name="importar_close_desc">Fechar importação</string>
+    <string name="importar_waiting_scanner">Aguardando captura do scanner…</string>
+    <string name="importar_share_csv">Compartilhar Escala (CSV)</string>
+    <string name="importar_csv_unavailable">Arquivo CSV não disponível para exportação.</string>
+    <string name="importar_saving_db">Gravando escala no banco de dados local…</string>
+    <string name="importar_scan_title">Escanear Escala Impressa</string>
+    <string name="importar_scan_subtitle">Digitalize ou tire uma foto da folha de escala. A inteligência artificial identificará cada linha para sua revisão antes da gravação.</string>
+    <string name="importar_start_scanner">Iniciar Scanner</string>
+    <string name="importar_processing_title">Processando Documento</string>
+    <string name="importar_test_mode">Modo de teste: a gravação no banco ainda não está ativa</string>
+    <string name="importar_add_row">Adicionar Nova Linha</string>
+    <string name="importar_total_records">Total de registros: %1$d</string>
+    <string name="importar_errors_count">%1$d %2$s</string>
+    <string name="importar_warnings_count">%1$d %2$s</string>
+    <string name="importar_valid_100">100% Válido</string>
+    <string name="importar_fix_errors">Corrija os campos destacados em vermelho antes de confirmar a gravação.</string>
+    <string name="importar_review_warnings">Avisos identificados (conflitos ou nomes desconhecidos). Revise antes de confirmar.</string>
+    <string name="importar_all_valid">Todos os registros estão prontos e validados para importação determinística no SQLite.</string>
+    <string name="importar_attention_errors">Atenção: contém erros</string>
+    <string name="importar_review_warning">Aviso de revisão</string>
+    <string name="importar_remove_row">Remover linha</string>
+    <string name="importar_substitutes">Substitui \'%1$s\' por \'%2$s\'</string>
+    <string name="importar_data_label">Data (AAAA-MM-DD)</string>
+    <string name="importar_horario_placeholder">08:00</string>
+    <string name="importar_igreja_label">Igreja / Paróquia</string>
+    <string name="importar_select_igreja_desc">Selecionar igreja cadastrada</string>
+    <string name="importar_registered_churches">Igrejas Cadastradas:</string>
+    <string name="importar_funcao_label">Função</string>
+    <string name="importar_funcao_placeholder">Missal</string>
+    <string name="importar_nome_label">Nome do Acólito / Coroinha</string>
+    <string name="importar_rescan">Reescanear</string>
+    <string name="importar_confirm_import">Confirmar Importação no SQLite</string>
+    <string name="importar_fix_errors_to_import">Corrija os erros para importar</string>
+    <string name="importar_success_title_full">Escala Importada com Sucesso!</string>
+    <string name="importar_summary_title">Resumo da Gravação:</string>
+    <string name="importar_new_inserted">Novas escalações inseridas:</string>
+    <string name="importar_kept_updated">Escalações mantidas / atualizadas:</string>
+    <string name="importar_replacements">Substituições realizadas:</string>
+    <string name="importar_finish_back">Concluir e Voltar</string>
+    <string name="importar_extraction_failed">Não foi possível extrair a escala</string>
+    <string name="importar_try_again">Tentar Novamente</string>
+    <string name="importar_back_to_start">Voltar ao Início</string>
+
+    <!-- Import Review Screen -->
+    <string name="import_review_title">Revisão de Importação</string>
+    <string name="import_review_conflict_title">Conflitos detectados</string>
+    <string name="import_review_conflict_message">Algumas escalações já existem. Deseja substituir?</string>
+    <string name="import_review_new">Novas</string>
+    <string name="import_review_updated">Atualizadas</string>
+    <string name="import_review_replaced">Substituídas</string>
+    <string name="import_review_removed">Removidas</string>
+    <string name="import_review_export_csv">Exportar CSV</string>
+    <string name="import_review_confirm_import">Confirmar importação</string>
+    <string name="import_review_cancel">Cancelar</string>
+
+    <!-- Metadata Complement Screen -->
+    <string name="metadata_title">Complementar Metadados</string>
+    <string name="metadata_church_label">Igreja / Comunidade</string>
+    <string name="metadata_church_hint">Selecione a igreja</string>
+    <string name="metadata_month_year_label">Mês / Ano</string>
+    <string name="metadata_month_year_hint">Ex: Setembro 2026</string>
+    <string name="metadata_schedule_label">Horários por data</string>
+    <string name="metadata_coordinator_label">Coordenadores</string>
+    <string name="metadata_inferred_badge">inferido — confirme</string>
+    <string name="metadata_confirm">Confirmar e prosseguir</string>
+    <string name="metadata_complement_info">Complementar informações da escala</string>
+    <string name="metadata_fill_subtitle">Alguns dados não vieram no arquivo. Preencha ou confirme abaixo.</string>
+    <string name="metadata_church_required">Igreja / Comunidade *</string>
+    <string name="metadata_church_label_full">Selecione ou digite a igreja</string>
+    <string name="metadata_church_placeholder">Ex: Comunidade São José</string>
+    <string name="metadata_registered_churches">Igrejas cadastradas:</string>
+    <string name="metadata_month_year_required">Mês e Ano da Escala *</string>
+    <string name="metadata_month_label">Mês (1-12)</string>
+    <string name="metadata_year_label">Ano (ex: 2026)</string>
+    <string name="metadata_current_month">Mês atual</string>
+    <string name="metadata_next_month">Próximo mês</string>
+    <string name="metadata_period_detected">Período detectado no arquivo</string>
+    <string name="metadata_dates_title">Datas da escala</string>
+    <string name="metadata_dates_inferred_badge">Inferidas — confirme</string>
+    <string name="metadata_time_title">Horários por data (opcional)</string>
+    <string name="metadata_time_subtitle">Se o arquivo não trouxe horários, defina o padrão para cada dia. Deixe vazio para preencher na revisão.</string>
+    <string name="metadata_time_label">HH:mm</string>
+    <string name="metadata_coordinators_title">Coordenadores (opcional)</string>
+    <string name="metadata_coordinators_label">Nomes dos coordenadores</string>
+    <string name="metadata_coordinators_placeholder">Ex: Gabrielly Cardoso e Gustavo Henrique</string>
+    <string name="metadata_cancel">Cancelar</string>
+    <string name="metadata_confirm_continue">Confirmar e Continuar</string>
+    <string name="metadata_inferred_prefix">✦ %1$s</string>
+
+    <!-- Coordenador Screen -->
+    <string name="coordenador_title">Painel do Coordenador</string>
+    <string name="coordenador_login_title">Acesso ao Painel</string>
+    <string name="coordenador_login_subtitle">Digite seu código de acesso para entrar no painel de coordenação.</string>
+    <string name="coordenador_access_code_label">Código de acesso</string>
+    <string name="coordenador_access_code_placeholder">Código de acesso</string>
+    <string name="coordenador_access_code_empty">Por favor, digite o código de acesso.</string>
+    <string name="coordenador_access_code_incorrect">Código de acesso incorreto. Restam %1$d tentativa(s) antes do bloqueio temporário.</string>
+    <string name="coordenador_locked_out">Aguarde o desbloqueio…</string>
+    <string name="coordenador_locked_temporarily">Limite de tentativas excedido. Bloqueado temporariamente por %1$d segundos.</string>
+    <string name="coordenador_wait_seconds">Muitas tentativas inválidas. Aguarde %1$d segundos para tentar novamente.</string>
+    <string name="coordenador_name_empty">O nome não pode estar em branco.</string>
+    <string name="coordenador_session_invalid">Sessão inválida. Faça login novamente para editar a escala.</string>
+    <string name="coordenador_save_success">Alteração salva com sucesso!</string>
+    <string name="coordenador_permission_denied">Permissão negada ou erro ao atualizar. Você não possui vínculo com a comunidade desta escalação.</string>
+    <string name="coordenador_fill_name">Preencha o nome do coordenador.</string>
+    <string name="coordenador_fill_name_and_key">Preencha o nome e a chave de acesso.</string>
+    <string name="coordenador_admin_only">Apenas administradores podem gerenciar ou conceder privilégios de acesso.</string>
+    <string name="coordenador_access_updated">Acesso de \"%1$s\" atualizado com sucesso!</string>
+    <string name="coordenador_update_error">Erro ao atualizar. Tente outra chave.</string>
+    <string name="coordenador_access_added">Coordenador \"%1$s\" cadastrado com sucesso!</string>
+    <string name="coordenador_duplicate_key">Chave de acesso já existente ou erro ao salvar.</string>
+    <string name="coordenador_access_removed">Acesso removido com sucesso!</string>
+    <string name="coordenador_online_status">Online • Acessos sincronizados</string>
+    <string name="coordenador_offline_status">Offline • Validação local ativa</string>
+    <string name="coordenador_offline_validation">Validação segura offline via cache local.</string>
+    <string name="coordenador_show_password">Exibir código</string>
+    <string name="coordenador_hide_password">Ocultar código</string>
+    <string name="coordenador_login_button">Entrar</string>
+    <string name="coordenador_logout_button">Sair</string>
+
+    <!-- Coordenador Dashboard -->
+    <string name="coordenador_dashboard_welcome">Bem-vindo, Coordenador</string>
+    <string name="coordenador_church_filter">Filtrar por igreja</string>
+    <string name="coordenador_no_schedule_future">Nenhum dia futuro. Tente \"Ver passados\".</string>
+    <string name="coordenador_no_schedule_past">Nenhuma escalação encontrada.</string>
+    <string name="coordenador_loading_church">Carregando escala de %1$s…</string>
+    <string name="coordenador_loading_generic">Carregando escala litúrgica…</string>
+    <string name="coordenador_edit_escalation">Editar escalação</string>
+    <string name="coordenador_edit_function_label">Função: %1$s</string>
+    <string name="coordenador_edit_name_empty">O nome não pode estar em branco.</string>
+    <string name="coordenador_edit_session_invalid">Sessão inválida. Faça login novamente para editar a escala.</string>
+    <string name="coordenador_edit_save_success">Alteração salva com sucesso!</string>
+    <string name="coordenador_edit_permission_denied">Permissão negada ou erro ao atualizar. Você não possui vínculo com a comunidade desta escalação.</string>
+
+    <!-- Coordenador Admin Access Management -->
+    <string name="coordenador_admin_level">Nível Administrador</string>
+    <string name="coordenador_no_other_access">Nenhum acesso cadastrado além do padrão.</string>
+    <string name="coordenador_generate_access">Gerar chave de acesso</string>
+    <string name="coordenador_access_generated_title">Chave de acesso gerada</string>
+    <string name="coordenador_access_warning">Atenção: Por motivos de segurança, esta chave é exibida uma única vez e não poderá ser recuperada se for perdida.</string>
+    <string name="coordenador_access_key_label">Sua chave de acesso de administrador é:</string>
+    <string name="coordenador_access_copied">Chave copiada para a área de transferência!</string>
+    <string name="coordenador_access_confirmed">Já copiei ou anotei a chave com segurança</string>
+    <string name="coordenador_access_security_lock">Bloqueio de segurança</string>
+
+    <!-- Cloud Sync -->
+    <string name="sync_title">Sincronização em Nuvem (Firestore)</string>
+    <string name="sync_description">Publique o período atual para os demais usuários ou baixe atualizações</string>
+    <string name="sync_upload">Publicar período</string>
+    <string name="sync_download">Baixar atualizações</string>
+    <string name="sync_content_desc">Sincronização Nuvem</string>
+    <string name="sync_success_upload">Período publicado com sucesso!</string>
+    <string name="sync_success_download">Atualizações baixadas com sucesso!</string>
+    <string name="sync_error">Erro na sincronização: %1$s</string>
+
+    <!-- Validation Messages (ValidadorEscala) -->
+    <string name="validation_error_church_empty">Igreja / comunidade não pode ficar vazia.</string>
+    <string name="validation_error_function_empty">Função litúrgica não pode ficar vazia.</string>
+    <string name="validation_error_duplicate">Linha duplicada: mesma data, horário, igreja e função.</string>
+    <string name="validation_error_person_duplicate">Mesma pessoa escalada em mais de uma função neste mesmo dia e horário.</string>
+    <string name="validation_warning_low_confidence">Baixa confiança na leitura visual: %1$s</string>
+    <string name="validation_warning_ai_low_confidence">A IA identificou baixa confiança na transcrição visual desta linha.</string>
+    <string name="validation_error_date_missing">Data não informada (deve ser no formato AAAA-MM-DD).</string>
+    <string name="validation_error_time_missing">Horário não informado (deve ser no formato HH:mm).</string>
+    <string name="validation_error_name_empty">Nome do servidor escalado não pode ficar vazio.</string>
+    <string name="validation_error_name_not_registered">Nome \'%1$s\' não consta no cadastro local de servidores.</string>
+
+    <!-- Period Reference (formatarPeriodoReferencia) -->
+    <string name="period_reference_format">%1$s de %2$d</string>
+    <string name="period_reference_fallback">Período Importado</string>
+    <string name="month_january">Janeiro</string>
+    <string name="month_february">Fevereiro</string>
+    <string name="month_march">Março</string>
+    <string name="month_april">Abril</string>
+    <string name="month_may">Maio</string>
+    <string name="month_june">Junho</string>
+    <string name="month_july">Julho</string>
+    <string name="month_august">Agosto</string>
+    <string name="month_september">Setembro</string>
+    <string name="month_october">Outubro</string>
+    <string name="month_november">Novembro</string>
+    <string name="month_december">Dezembro</string>
+
+    <!-- Days of week (full) -->
+    <string name="day_sunday">Domingo</string>
+    <string name="day_monday">Segunda-feira</string>
+    <string name="day_tuesday">Terça-feira</string>
+    <string name="day_wednesday">Quarta-feira</string>
+    <string name="day_thursday">Quinta-feira</string>
+    <string name="day_friday">Sexta-feira</string>
+    <string name="day_saturday">Sábado</string>
+
+    <!-- Days of week (short) -->
+    <string name="day_short_sunday">Dom</string>
+    <string name="day_short_monday">Seg</string>
+    <string name="day_short_tuesday">Ter</string>
+    <string name="day_short_wednesday">Qua</string>
+    <string name="day_short_thursday">Qui</string>
+    <string name="day_short_friday">Sex</string>
+    <string name="day_short_saturday">Sáb</string>
+
+    <!-- Church names (for matching) -->
+    <string name="church_sao_jose">São José</string>
+    <string name="church_sagrado">Sagrado</string>
+    <string name="church_perpetuo">Perpétuo Socorro</string>
+    <string name="church_santuario">Santuário</string>
+    <string name="church_sagrado_coracao">Sagrado Coração</string>
+
+    <!-- Confidence levels -->
+    <string name="confidence_high">Alta</string>
+    <string name="confidence_medium">Média</string>
+    <string name="confidence_low">Baixa</string>
+
+    <!-- Special cell types -->
+    <string name="cell_post_unused">-</string>
+    <string name="cell_vago">vago</string>
+    <string name="cell_a_definir">a definir</string>
+
+    <!-- Date/Time formats -->
+    <string name="date_format_display">dd/MM/yyyy</string>
+    <string name="time_format_display">HH:mm</string>
+    <string name="date_format_iso">yyyy-MM-dd</string>
+
+    <!-- Accessibility -->
+    <string name="a11y_prev_month">Mês anterior</string>
+    <string name="a11y_next_month">Próximo mês</string>
+    <string name="a11y_sync">Sincronização Nuvem</string>
+    <string name="a11y_security_lock">Bloqueio de segurança</string>
+    <string name="a11y_show_password">Exibir código</string>
+    <string name="a11y_hide_password">Ocultar código</string>
+
+    <!-- Horários de Missa (Mass Times Management) -->
+    <string name="horario_missa_title">Horários de Missa</string>
+    <string name="horario_missa_subtitle">Configure os horários padrão de missa por dia da semana para cada comunidade</string>
+    <string name="horario_missa_empty">Nenhum horário cadastrado. Toque em \"+\" para adicionar.</string>
+    <string name="horario_missa_add">Adicionar horário</string>
+    <string name="horario_missa_edit">Editar horário</string>
+    <string name="horario_missa_delete_confirm">Excluir este horário de missa?</string>
+    <string name="horario_missa_day_label">Dia da semana</string>
+    <string name="horario_missa_time_label">Horário (HH:mm)</string>
+    <string name="horario_missa_time_placeholder">Ex: 19:00</string>
+    <string name="horario_missa_time_error">Horário inválido. Use o formato HH:mm (ex: 19:00).</string>
+    <string name="horario_missa_day_error">Selecione um dia da semana.</string>
+    <string name="horario_missa_duplicate">Este horário já existe para este dia da semana.</string>
+    <string name="horario_missa_saved">Horário salvo com sucesso!</string>
+    <string name="horario_missa_deleted">Horário removido com sucesso!</string>
+    <string name="horario_missa_insert_defaults">Inserir exemplos</string>
+    <string name="horario_missa_defaults_added">Horários de exemplo inseridos para esta comunidade.</string>
+    <string name="horario_missa_no_church_selected">Selecione uma comunidade para gerenciar horários.</string>
+    <string name="horario_missa_content_desc">Horários de Missa</string>
+
+    <!-- Days of week for mass times -->
+    <string name="dia_semana_domingo">Domingo</string>
+    <string name="dia_semana_segunda">Segunda-feira</string>
+    <string name="dia_semana_terca">Terça-feira</string>
+    <string name="dia_semana_quarta">Quarta-feira</string>
+    <string name="dia_semana_quinta">Quinta-feira</string>
+    <string name="dia_semana_sexta">Sexta-feira</string>
+    <string name="dia_semana_sabado">Sábado</string>
 </resources>

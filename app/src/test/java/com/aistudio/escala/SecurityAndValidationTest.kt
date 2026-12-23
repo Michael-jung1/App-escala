@@ -1,13 +1,12 @@
 package com.aistudio.escala
 
 import com.aistudio.escala.data.DatabaseHelper
-import com.aistudio.escala.parser.GeminiScheduleParser
+import com.aistudio.escala.data.ImportResult
 import com.aistudio.escala.util.CoordenadorLockoutManager
 import com.aistudio.escala.util.DateUtils
 import com.aistudio.escala.util.SearchUtils
 import com.aistudio.escala.util.SecurityUtils
 import java.time.LocalDate
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -280,52 +279,11 @@ class SecurityAndValidationTest {
         assertFalse(CoordenadorLockoutManager.isLockedOut())
     }
 
-    @Test
-    fun testGeminiScheduleParser_parseJsonToEscala_handlesNullAndMissingFieldsSafely() {
-        val jsonText = """
-            {
-              "periodo": "Novembro de 2026",
-              "igrejas": [
-                {
-                  "igreja": "Comunidade São Pedro",
-                  "titulo": null,
-                  "coordenadores": "",
-                  "datas": ["01/11", "08/11"],
-                  "postos": [
-                    {
-                      "funcao": "Missal",
-                      "escalacoes": [
-                        { "data": "01/11", "pessoa": "Carlos" }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "igreja": "Matriz Santo Antônio",
-                  "titulo": "Escala Anual de Cerimoniários",
-                  "coordenadores": "Ana e Paulo",
-                  "datas": ["01/11"],
-                  "postos": []
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val parsed = com.aistudio.escala.parser.GeminiScheduleParser.parseJsonToEscala(jsonText, "teste.json")
-        assertEquals("Novembro de 2026", parsed.periodo)
-        assertEquals(2, parsed.igrejas.size)
-
-        val ig1 = parsed.igrejas[0]
-        assertEquals("Comunidade São Pedro", ig1.nome)
-        assertEquals(null, ig1.titulo)
-        assertEquals(null, ig1.coordenadores)
-        assertEquals(1, ig1.postos.size)
-
-        val ig2 = parsed.igrejas[1]
-        assertEquals("Matriz Santo Antônio", ig2.nome)
-        assertEquals("Escala Anual de Cerimoniários", ig2.titulo)
-        assertEquals("Ana e Paulo", ig2.coordenadores)
-    }
+    // Testes do antigo GeminiScheduleParser removidos - parser unificado para .xlsx
+//    @Test
+//    fun testGeminiScheduleParser_parseJsonToEscala_handlesNullAndMissingFieldsSafely() { ... }
+//    @Test
+//    fun testGeminiScheduleParser_fileSizeLimitConfiguration() { ... }
 
     @Test
     fun testEscapeSqliteLike_escapesWildcardsCorrectly() {
@@ -340,15 +298,6 @@ class SecurityAndValidationTest {
         val onlyWildcards = "%_\\"
         val escapedWildcards = DatabaseHelper.escapeSqliteLike(onlyWildcards)
         assertEquals("\\%\\_\\\\", escapedWildcards)
-    }
-
-    @Test
-    fun testGeminiScheduleParser_fileSizeLimitConfiguration() {
-        assertEquals(15 * 1024 * 1024L, com.aistudio.escala.parser.GeminiScheduleParser.MAX_FILE_SIZE_BYTES)
-        assertEquals(
-            "Arquivo muito grande. Selecione um arquivo com até 15MB ou divida a escala em partes menores.",
-            com.aistudio.escala.parser.GeminiScheduleParser.ERROR_FILE_TOO_LARGE
-        )
     }
 
     @Test
@@ -408,96 +357,9 @@ class SecurityAndValidationTest {
         assertEquals(LocalDate.of(2024, 2, 29), DateUtils.converterDataServico("29", "Fevereiro 2024"))
     }
 
-    @Test
-    fun testTraduzirErroImportacao_mapeamentoHumanizado() {
-        // 0. Chave Gemini não configurada
-        val errApiKey1 = com.aistudio.escala.parser.GeminiApiKeyMissingException()
-        assertEquals(
-            "A importação por IA não está configurada neste aplicativo. Avise o desenvolvedor.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errApiKey1)
-        )
-        val errApiKey2 = IllegalStateException("Chave da API Gemini não configurada. Configure o segredo GEMINI_API_KEY no painel de Secrets")
-        assertEquals(
-            "A importação por IA não está configurada neste aplicativo. Avise o desenvolvedor.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errApiKey2)
-        )
-
-        // 0.1 HTTP 401 e 403 (Acesso recusado)
-        val resp401 = retrofit2.Response.error<Any>(401, "Unauthorized".toResponseBody(null))
-        val err401 = retrofit2.HttpException(resp401)
-        assertEquals(
-            "O serviço de leitura por IA recusou o acesso. Avise o desenvolvedor.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(err401)
-        )
-
-        val resp403 = retrofit2.Response.error<Any>(403, "Forbidden".toResponseBody(null))
-        val err403 = retrofit2.HttpException(resp403)
-        assertEquals(
-            "O serviço de leitura por IA recusou o acesso. Avise o desenvolvedor.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(err403)
-        )
-
-        // 0.2 HTTP 404 (Serviço indisponível)
-        val resp404 = retrofit2.Response.error<Any>(404, "Not Found".toResponseBody(null))
-        val err404 = retrofit2.HttpException(resp404)
-        assertEquals(
-            "O serviço de leitura por IA está indisponível no momento. Avise o desenvolvedor.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(err404)
-        )
-
-        // 1. Sem conexão
-        val errHost1 = java.net.UnknownHostException("Unable to resolve host generativelanguage.googleapis.com")
-        assertEquals(
-            "Sem conexão com a internet. Verifique sua rede e tente novamente.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errHost1)
-        )
-        val errHost2 = RuntimeException("java.io.IOException: Unable to resolve host generativelanguage.googleapis.com: No address associated with hostname")
-        assertEquals(
-            "Sem conexão com a internet. Verifique sua rede e tente novamente.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errHost2)
-        )
-
-        // 2. Timeout
-        val errTimeout1 = java.net.SocketTimeoutException("timeout")
-        assertEquals(
-            "A conexão demorou demais para responder. Tente novamente em instantes.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errTimeout1)
-        )
-        val errTimeout2 = RuntimeException("Connection timed out during request")
-        assertEquals(
-            "A conexão demorou demais para responder. Tente novamente em instantes.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errTimeout2)
-        )
-
-        // 3. HTTP 429
-        val resp429 = retrofit2.Response.error<Any>(429, "Quota exceeded".toResponseBody(null))
-        val err429 = retrofit2.HttpException(resp429)
-        assertEquals(
-            "Muitas tentativas em pouco tempo. Aguarde um momento antes de tentar de novo.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(err429)
-        )
-
-        // 4. HTTP 400 ou erro JSON
-        val resp400 = retrofit2.Response.error<Any>(400, "Bad request".toResponseBody(null))
-        val err400 = retrofit2.HttpException(resp400)
-        assertEquals(
-            "Não conseguimos entender o conteúdo do arquivo enviado. Tente uma foto mais nítida ou um arquivo em outro formato.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(err400)
-        )
-
-        val errJson = org.json.JSONException("Value < at 0 of type java.lang.String cannot be converted to JSONObject")
-        assertEquals(
-            "Não conseguimos entender o conteúdo do arquivo enviado. Tente uma foto mais nítida ou um arquivo em outro formato.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errJson)
-        )
-
-        // 5. Genérico não mapeado
-        val errGenerico = IllegalStateException("Unexpected internal state")
-        assertEquals(
-            "Não foi possível importar a escala agora. Tente novamente ou entre em contato com o suporte.",
-            com.aistudio.escala.util.ErrorUtils.traduzirErroImportacao(errGenerico)
-        )
-    }
+    // Testes do ErrorUtils removido - novo fluxo usa ImportacaoViewModel com tratamento de erros integrado
+//    @Test
+//    fun testTraduzirErroImportacao_mapeamentoHumanizado() { ... }
 
     @Test
     fun testPeriodoReferenciaDinamico() {
@@ -583,59 +445,9 @@ class SecurityAndValidationTest {
         assertNull("Quando só existem escalas passadas, o fallback deve retornar null", futureDuty)
     }
 
-    @Test
-    fun testGeminiScheduleParser_uncertaintyAndAvisos() {
-        val jsonMock = """
-            {
-              "periodo": "Outubro de 2026",
-              "avisos": [
-                "Célula 'Sineta 1' em Quarta 14 pode estar incorreta ou ilegível",
-                "Nome cortado na borda para Missal no dia 25"
-              ],
-              "igrejas": [
-                {
-                  "igreja": "São José",
-                  "titulo": "Escala Paroquial",
-                  "coordenadores": "Ana Paula",
-                  "datas": ["Domingo 04", "Quarta 14"],
-                  "postos": [
-                    {
-                      "funcao": "Missal",
-                      "escalacoes": [
-                        { "data": "Domingo 04", "pessoa": "Gabriel" },
-                        { "data": "Quarta 14", "pessoa": "" }
-                      ]
-                    },
-                    {
-                      "funcao": "Sineta 1",
-                      "escalacoes": [
-                        { "data": "Domingo 04", "pessoa": "---" },
-                        { "data": "Quarta 14", "pessoa": "null" }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val parsed = GeminiScheduleParser.parseJsonToEscala(jsonMock, "foto_escala_sao_jose.jpg")
-
-        assertEquals("Outubro de 2026", parsed.periodo)
-        assertEquals("foto_escala_sao_jose.jpg", parsed.arquivoOrigem)
-        assertEquals(2, parsed.avisos.size)
-        assertEquals("Célula 'Sineta 1' em Quarta 14 pode estar incorreta ou ilegível", parsed.avisos[0])
-        assertEquals("Nome cortado na borda para Missal no dia 25", parsed.avisos[1])
-
-        // Garante que células vazias, null ou com traços não foram transformadas em escalações fictícias
-        val postoMissal = parsed.igrejas[0].postos.first { it.funcao == "Missal" }
-        assertEquals(1, postoMissal.escalacoes.size)
-        assertEquals("Gabriel", postoMissal.escalacoes[0].pessoa)
-
-        // Posto Sineta 1 tinha apenas células com '---' e 'null', então não deve ter nenhuma escalação salva
-        val postosSineta = parsed.igrejas[0].postos.filter { it.funcao == "Sineta 1" }
-        assertTrue("Funções com células vazias/traços não devem ter escalações criadas", postosSineta.isEmpty())
-    }
+    // Testes do antigo GeminiScheduleParser removidos - parser unificado para .xlsx
+//    @Test
+//    fun testGeminiScheduleParser_uncertaintyAndAvisos() { ... }
 
     @Test
     fun testVerifyAccessCode_plaintextMigrationToPbkdf2OnLogin() {

@@ -39,17 +39,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.aistudio.escala.R
 import com.aistudio.escala.ui.theme.EscalaPrimary
 import com.aistudio.escala.ui.theme.EscalaPrimaryContainer
 import java.time.LocalDate
 import java.time.YearMonth
-
-private val NOMES_MESES = listOf(
-    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
-)
-
-private val DIAS_SEMANA = listOf("D", "S", "T", "Q", "Q", "S", "S")
 
 @Composable
 fun CalendarioMensal(
@@ -60,6 +55,31 @@ fun CalendarioMensal(
     initialYearMonth: YearMonth = YearMonth.now(),
     onMonthChanged: (YearMonth) -> Unit = {}
 ) {
+    val nomesMeses = listOf(
+        stringResource(R.string.calendar_month_january),
+        stringResource(R.string.calendar_month_february),
+        stringResource(R.string.calendar_month_march),
+        stringResource(R.string.calendar_month_april),
+        stringResource(R.string.calendar_month_may),
+        stringResource(R.string.calendar_month_june),
+        stringResource(R.string.calendar_month_july),
+        stringResource(R.string.calendar_month_august),
+        stringResource(R.string.calendar_month_september),
+        stringResource(R.string.calendar_month_october),
+        stringResource(R.string.calendar_month_november),
+        stringResource(R.string.calendar_month_december)
+    )
+
+    val diasSemana = listOf(
+        stringResource(R.string.calendar_day_sunday),
+        stringResource(R.string.calendar_day_monday),
+        stringResource(R.string.calendar_day_tuesday),
+        stringResource(R.string.calendar_day_wednesday),
+        stringResource(R.string.calendar_day_thursday),
+        stringResource(R.string.calendar_day_friday),
+        stringResource(R.string.calendar_day_saturday)
+    )
+
     var currentYearMonth by remember(initialYearMonth) { mutableStateOf(initialYearMonth) }
     val today = remember { LocalDate.now() }
 
@@ -102,13 +122,13 @@ fun CalendarioMensal(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Mês anterior",
+                        contentDescription = stringResource(R.string.calendar_prev_month),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 Text(
-                    text = "${NOMES_MESES[currentYearMonth.monthValue - 1]} de ${currentYearMonth.year}",
+                    text = "${nomesMeses[currentYearMonth.monthValue - 1]} de ${currentYearMonth.year}",
                     fontFamily = FontFamily.Serif,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
@@ -121,7 +141,7 @@ fun CalendarioMensal(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Próximo mês",
+                        contentDescription = stringResource(R.string.calendar_next_month),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -134,7 +154,7 @@ fun CalendarioMensal(
                     .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
-                DIAS_SEMANA.forEach { dia ->
+                diasSemana.forEach { dia ->
                     Text(
                         text = dia,
                         modifier = Modifier.weight(1f),

@@ -55,6 +55,7 @@ CREATE TABLE posto (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     periodo_escala_id   INTEGER NOT NULL REFERENCES periodo_escala(id) ON DELETE CASCADE,
     funcao              TEXT NOT NULL,      -- ex: "Missal", "Cruz", "Sineta 1"
+    horario             TEXT DEFAULT '',    -- horário do posto (ex: "19:00")
     ordem_na_planilha   INTEGER NOT NULL    -- preserva a ordem original das linhas
 );
 

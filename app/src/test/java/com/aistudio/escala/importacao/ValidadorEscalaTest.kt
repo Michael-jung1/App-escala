@@ -58,10 +58,13 @@ class ValidadorEscalaTest {
         )
         val relatorio = validador.validar(linhas)
 
+        // "8h" e "25:00" são ERRO (formato inválido), "" é AVISO (vazio)
         assertFalse(relatorio.podeImportar)
-        for (lv in relatorio.linhasValidadas) {
-            assertTrue(lv.problemas.any { it.severidade == Severidade.ERRO && it.campo == CampoLinha.HORARIO })
-        }
+        val problemasHorario = relatorio.linhasValidadas.flatMap { it.problemas.filter { it.campo == CampoLinha.HORARIO } }
+        val erros = problemasHorario.filter { it.severidade == Severidade.ERRO }
+        val avisos = problemasHorario.filter { it.severidade == Severidade.AVISO }
+        assertEquals(2, erros.size) // "8h" e "25:00"
+        assertEquals(1, avisos.size) // ""
     }
 
     @Test

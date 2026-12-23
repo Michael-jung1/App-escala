@@ -55,7 +55,7 @@ object CsvWriter {
             val campos = if (incluirColunasExtras) {
                 listOf(
                     linha.data,
-                    linha.horario,
+                    linha.horario ?: "",
                     linha.igreja,
                     linha.funcao,
                     linha.nome,
@@ -65,7 +65,7 @@ object CsvWriter {
             } else {
                 listOf(
                     linha.data,
-                    linha.horario,
+                    linha.horario ?: "",
                     linha.igreja,
                     linha.funcao,
                     linha.nome

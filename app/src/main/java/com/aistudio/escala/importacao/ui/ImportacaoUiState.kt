@@ -4,6 +4,9 @@ import com.aistudio.escala.importacao.dados.ConflitoEscala
 import com.aistudio.escala.importacao.dados.LinhaEscala
 import com.aistudio.escala.importacao.dados.ResumoGravacao
 import com.aistudio.escala.importacao.dados.TipoErro
+import com.aistudio.escala.importacao.parser.MetadadosEscala
+import com.aistudio.escala.importacao.parser.ResultadoProcessamentoGrade
+import com.aistudio.escala.importacao.parser.ResolvedorDatas
 import com.aistudio.escala.importacao.validacao.RelatorioValidacao
 
 /**
@@ -39,7 +42,8 @@ sealed interface ImportacaoUiState {
         val podeImportar: Boolean,
         val conflitos: List<ConflitoEscala> = emptyList(),
         val igrejasCadastradas: List<String> = emptyList(),
-        val avisosPostoComHorario: List<String> = emptyList()
+        val avisosPostoComHorario: List<String> = emptyList(),
+        val igrejaNomeParaId: Map<String, Long> = emptyMap()
     ) : ImportacaoUiState
 
     /**
@@ -61,5 +65,14 @@ sealed interface ImportacaoUiState {
     data class Erro(
         val mensagemAmigavel: String,
         val tipo: TipoErro? = null
+    ) : ImportacaoUiState
+
+    /**
+     * Aguardando usuário complementar metadados essenciais (igreja, mês/ano, horários)
+     * antes de prosseguir para validação/revisão.
+     */
+    data class ComplementandoMetadados(
+        val detecao: ResultadoProcessamentoGrade.PrecisaMetadados,
+        val metadadosParciais: MetadadosEscala
     ) : ImportacaoUiState
 }

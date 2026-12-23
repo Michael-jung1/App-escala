@@ -1,9 +1,15 @@
 package com.aistudio.escala.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.res.stringResource
+import com.aistudio.escala.R
 import com.aistudio.escala.util.CoordenadorLockoutManager
 import com.aistudio.escala.util.SecurityUtils
 import androidx.compose.animation.AnimatedVisibility
@@ -58,10 +64,15 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material3.Checkbox
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.key
@@ -110,7 +121,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -123,10 +136,19 @@ import com.aistudio.escala.data.PostoItem
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.DocumentScanner
-import com.aistudio.escala.importacao.dados.ExemploCadastroRepository
-import com.aistudio.escala.importacao.dados.ExemploScheduleRepository
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import com.aistudio.escala.importacao.dados.HorarioMissaRepository
+import com.aistudio.escala.importacao.dados.SqliteHorarioMissaRepository
+import com.aistudio.escala.importacao.conversor.EscalaDocumentManager
+import com.aistudio.escala.importacao.dados.CadastroRepository
+import com.aistudio.escala.importacao.dados.ScheduleRepository
 import com.aistudio.escala.importacao.extracao.ExtratorEscala
 import com.aistudio.escala.importacao.extracao.FirebaseAiLogicGeminiClient
+import com.aistudio.escala.importacao.repositorio.SqliteCadastroRepository
+import com.aistudio.escala.importacao.repositorio.SqliteScheduleRepository
 import com.aistudio.escala.importacao.ui.ImportacaoRevisaoScreen
 import com.aistudio.escala.importacao.ui.ImportacaoViewModel
 import com.aistudio.escala.importacao.ui.ImportacaoViewModelFactory
@@ -208,7 +230,7 @@ private val NullableCoordenadorSaver = Saver<Coordenador?, Any>(
     restore = { obj -> (obj as? List<*>)?.let { with(CoordenadorSaver) { restore(it) } } }
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CoordenadorScreen(
     repository: EscalaRepository,
@@ -248,6 +270,7 @@ fun CoordenadorScreen(
     // Estados da barreira de acesso / tela de bloqueio
     var lockPasswordInput by rememberSaveable { mutableStateOf("") }
     var lockErrorMessage by remember { mutableStateOf<String?>(null) }
+    var lockErrorMessageArgs by remember { mutableStateOf<Array<Any>>(emptyArray()) }
     var isOnline by remember { mutableStateOf(false) }
 
     // Estado de navegação e ViewModel do novo fluxo de importação com Gemini
@@ -256,12 +279,51 @@ fun CoordenadorScreen(
         factory = ImportacaoViewModelFactory(
             extratorEscala = ExtratorEscala(FirebaseAiLogicGeminiClient()),
             validadorEscala = ValidadorEscala(),
-            scheduleRepository = ExemploScheduleRepository(),
-            cadastroRepository = ExemploCadastroRepository(
-                nomesCadastrados = listOf("Maria", "João", "Pedro", "Ana", "Lucas", "Carlos")
-            )
+            scheduleRepository = SqliteScheduleRepository(context),
+            cadastroRepository = SqliteCadastroRepository(context),
+            horarioMissaRepository = SqliteHorarioMissaRepository(context)
         )
     )
+
+    // Launchers para seleção de arquivos (padrão Compose)
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val parsedEscala = EscalaDocumentManager.processarArquivo(context, uri)
+                importacaoViewModel.processarArquivoImportado(context, parsedEscala)
+                mostrandoTelaImportacao = true
+            }
+        }
+    }
+
+    val openMultipleDocumentsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            coroutineScope.launch {
+                val parsedEscala = EscalaDocumentManager.processarArquivo(context, uris[0])
+                importacaoViewModel.processarArquivoImportado(context, parsedEscala)
+                mostrandoTelaImportacao = true
+            }
+        }
+    }
+
+    // Função para abrir seletor de arquivo por tipo MIME
+    fun launchFilePicker(mimeType: String) {
+        val mimeArray = arrayOf(mimeType)
+        try {
+            openDocumentLauncher.launch(mimeArray)
+        } catch (e: Exception) {
+            // Fallback para múltiplos documentos
+            try {
+                openMultipleDocumentsLauncher.launch(mimeArray)
+            } catch (e2: Exception) {
+                // Ignorar
+            }
+        }
+    }
 
     // Rate limit e bloqueio contra força bruta persistido em memória
     var remainingSeconds by remember { mutableStateOf(CoordenadorLockoutManager.getRemainingSeconds()) }
@@ -291,9 +353,11 @@ fun CoordenadorScreen(
     var editingDia by remember { mutableStateOf<DiaComPostos?>(null) }
     var editedName by rememberSaveable { mutableStateOf("") }
     var editDialogError by remember { mutableStateOf<String?>(null) }
+    var editDialogErrorArgs by remember { mutableStateOf<Array<Any>>(emptyArray()) }
     var conflictWarningPostos by remember { mutableStateOf<List<String>?>(null) }
     var isCheckingConflict by remember { mutableStateOf(false) }
     var saveSuccessMessage by remember { mutableStateOf<String?>(null) }
+    var saveSuccessMessageArgs by remember { mutableStateOf<Array<Any>>(emptyArray()) }
 
     // Estados do Gerenciamento de Acessos (Apenas Administrador)
     var listaAcessos by remember { mutableStateOf<List<Coordenador>>(emptyList()) }
@@ -303,11 +367,123 @@ fun CoordenadorScreen(
     var accessChaveInput by remember { mutableStateOf("") }
     var accessIsAdminInput by remember { mutableStateOf(false) }
     var accessDialogError by remember { mutableStateOf<String?>(null) }
+    var accessDialogErrorArgs by remember { mutableStateOf<Array<Any>>(emptyArray()) }
+
+    // Estados para Gerenciamento de Horários de Missa
+    var showingHorarioMissa by remember { mutableStateOf(false) }
+    var horariosMissa by remember { mutableStateOf<Map<Int, List<String>>>(emptyMap()) }
+    var isLoadingHorarios by remember { mutableStateOf(false) }
+    var showAddHorarioDialog by remember { mutableStateOf(false) }
+    var editingHorarioDiaSemana by remember { mutableStateOf<Int?>(null) }
+    var editingHorarioValor by remember { mutableStateOf<String?>(null) }
+    var horarioInput by remember { mutableStateOf("") }
+    var horarioDiaSelecionado by remember { mutableStateOf<Int>(1) }
+    var horarioDialogError by remember { mutableStateOf<String?>(null) }
 
     fun carregarAcessos() {
         coroutineScope.launch {
             listaAcessos = repository.getCoordenadoresAcessos()
         }
+    }
+
+    // Carrega horários de missa da igreja selecionada
+    fun loadHorariosMissa(igrejaId: Long) {
+        isLoadingHorarios = true
+        coroutineScope.launch {
+            try {
+                val repo = SqliteHorarioMissaRepository(context)
+                val horarios = repo.listarPorIgreja(igrejaId)
+                horariosMissa = horarios
+            } catch (e: Exception) {
+                horariosMissa = emptyMap()
+            } finally {
+                isLoadingHorarios = false
+            }
+        }
+    }
+
+    // Salva um novo horário ou edita existente
+    fun saveHorarioMissa(igrejaId: Long, diaSemana: Int, horario: String, isEditing: Boolean) {
+        val horarioLimpo = horario.trim()
+        if (horarioLimpo.isBlank() || diaSemana !in 1..7) return
+
+        // Valida formato HH:mm
+        val timeRegex = Regex("^([01]?[0-9]|2[0-3]):[0-5][0-9]$")
+        if (!horarioLimpo.matches(timeRegex)) {
+            horarioDialogError = context.getString(R.string.horario_missa_time_error)
+            return
+        }
+
+        coroutineScope.launch {
+            val repo = SqliteHorarioMissaRepository(context)
+            val success = repo.salvar(igrejaId, diaSemana, horarioLimpo)
+            if (success) {
+                // Atualiza lista local
+                val atuais = horariosMissa[diaSemana]?.toMutableList() ?: mutableListOf()
+                if (isEditing && editingHorarioValor != null) {
+                    atuais.remove(editingHorarioValor)
+                }
+                if (horarioLimpo !in atuais) {
+                    atuais.add(horarioLimpo)
+                    atuais.sort()
+                }
+                horariosMissa = horariosMissa + (diaSemana to atuais)
+                showAddHorarioDialog = false
+                editingHorarioDiaSemana = null
+                editingHorarioValor = null
+                horarioInput = ""
+                horarioDialogError = null
+            } else {
+                horarioDialogError = context.getString(R.string.horario_missa_duplicate)
+            }
+        }
+    }
+
+    // Remove um horário
+    fun removeHorarioMissa(igrejaId: Long, diaSemana: Int, horario: String) {
+        coroutineScope.launch {
+            val repo = SqliteHorarioMissaRepository(context)
+            val success = repo.remover(igrejaId, diaSemana, horario)
+            if (success) {
+                val atuais = horariosMissa[diaSemana]?.toMutableList() ?: mutableListOf()
+                atuais.remove(horario)
+                horariosMissa = horariosMissa + (diaSemana to atuais)
+            }
+        }
+    }
+
+    // Insere horários de exemplo
+    fun insertDefaultHorarios(igrejaId: Long) {
+        coroutineScope.launch {
+            val repo = SqliteHorarioMissaRepository(context)
+            val success = repo.inserirPadroesExemplo(igrejaId)
+            if (success) {
+                val horarios = repo.listarPorIgreja(igrejaId)
+                horariosMissa = horarios
+            }
+        }
+    }
+
+    // Abre dialog para adicionar horário
+    fun openAddHorarioDialog(diaSemana: Int? = null) {
+        editingHorarioDiaSemana = null
+        editingHorarioValor = null
+        horarioInput = ""
+        horarioDialogError = null
+        if (diaSemana != null) {
+            horarioDiaSelecionado = diaSemana
+        }
+        showAddHorarioDialog = true
+    }
+
+    // Abre dialog para editar horário
+    fun openEditHorarioDialog(diaSemana: Int, horario: String) {
+        editingHorarioDiaSemana = diaSemana
+        editingHorarioValor = horario
+        horarioInput = horario
+        horarioDiaSelecionado = diaSemana
+        horarioDialogError = null
+        showAddHorarioDialog = true
     }
 
     // Função utilitária para verificar conexão com a internet
@@ -382,6 +558,16 @@ fun CoordenadorScreen(
         }
     }
 
+    // Carrega horários de missa quando a igreja selecionada muda
+    LaunchedEffect(selectedChurch?.id) {
+        val church = selectedChurch
+        if (church != null) {
+            loadHorariosMissa(church.id)
+        } else {
+            horariosMissa = emptyMap()
+        }
+    }
+
     fun logout() {
         coordinator = null
         selectedChurch = null
@@ -399,22 +585,25 @@ fun CoordenadorScreen(
     }
 
     // Autenticação unificada de coordenadores: valida contra todos os coordenadores cadastrados
-    fun executarLogin(codigoDigitado: String) {
+    fun executarLogin(codigoDigitado: String, context: Context) {
         if (CoordenadorLockoutManager.isLockedOut()) {
             val secs = CoordenadorLockoutManager.getRemainingSeconds()
             remainingSeconds = secs
-            lockErrorMessage = "Muitas tentativas inválidas. Aguarde $secs segundos para tentar novamente."
+            lockErrorMessage = context.getString(R.string.coordenador_wait_seconds, secs)
+            lockErrorMessageArgs = emptyArray()
             return
         }
 
         val digitada = codigoDigitado.trim()
         if (digitada.isEmpty()) {
-            lockErrorMessage = "Por favor, digite o código de acesso."
+            lockErrorMessage = context.getString(R.string.coordenador_access_code_empty)
+            lockErrorMessageArgs = emptyArray()
             return
         }
 
         isLoggingIn = true
         lockErrorMessage = null
+        lockErrorMessageArgs = emptyArray()
 
         coroutineScope.launch {
             val coord = repository.autenticarCoordenador(digitada)
@@ -431,16 +620,19 @@ fun CoordenadorScreen(
                 isAuthorized = true
                 lockPasswordInput = ""
                 lockErrorMessage = null
+                lockErrorMessageArgs = emptyArray()
                 if (coord.isAdmin) carregarAcessos()
             } else {
                 CoordenadorLockoutManager.recordFailedAttempt()
                 if (CoordenadorLockoutManager.isLockedOut()) {
                     val secs = CoordenadorLockoutManager.getRemainingSeconds()
                     remainingSeconds = secs
-                    lockErrorMessage = "Limite de tentativas excedido. Bloqueado temporariamente por $secs segundos."
+                    lockErrorMessage = context.getString(R.string.coordenador_locked_temporarily, secs)
+                    lockErrorMessageArgs = emptyArray()
                 } else {
                     val restantes = CoordenadorLockoutManager.MAX_ATTEMPTS - CoordenadorLockoutManager.failedAttempts
-                    lockErrorMessage = "Código de acesso incorreto. Restam $restantes tentativa(s) antes do bloqueio temporário."
+                    lockErrorMessage = context.getString(R.string.coordenador_access_code_incorrect, restantes)
+                    lockErrorMessageArgs = emptyArray()
                 }
             }
             isLoggingIn = false
@@ -519,8 +711,19 @@ fun CoordenadorScreen(
                         text = "Função: ${DateUtils.normalizarFuncao(editingPosto?.funcao ?: "")}",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp)
+                        modifier = Modifier.padding(bottom = 4.dp)
                     )
+                    if ((editingPosto?.horario ?: "").isNotBlank()) {
+                        Text(
+                            text = "Horário: ${editingPosto?.horario}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.padding(bottom = 12.dp))
+                    }
                     OutlinedTextField(
                         value = editedName,
                         onValueChange = {
@@ -765,6 +968,133 @@ fun CoordenadorScreen(
         )
     }
 
+    // Diálogo para Adicionar / Editar Horário de Missa
+    if (showAddHorarioDialog) {
+        val church = selectedChurch
+        val isEditing = editingHorarioDiaSemana != null && editingHorarioValor != null
+        val igrejaId = church?.id ?: -1L
+        val diaLabels = mapOf(
+            1 to stringResource(R.string.dia_semana_segunda),
+            2 to stringResource(R.string.dia_semana_terca),
+            3 to stringResource(R.string.dia_semana_quarta),
+            4 to stringResource(R.string.dia_semana_quinta),
+            5 to stringResource(R.string.dia_semana_sexta),
+            6 to stringResource(R.string.dia_semana_sabado),
+            7 to stringResource(R.string.dia_semana_domingo)
+        )
+        var selectedDay by remember { mutableStateOf(horarioDiaSelecionado) }
+
+        AlertDialog(
+            onDismissRequest = {
+                showAddHorarioDialog = false
+                editingHorarioDiaSemana = null
+                editingHorarioValor = null
+                horarioInput = ""
+                horarioDialogError = null
+                horarioDiaSelecionado = 1
+            },
+            title = {
+                Text(
+                    text = if (isEditing) stringResource(R.string.horario_missa_edit) else stringResource(R.string.horario_missa_add),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Dropdown para dia da semana (somente leitura - o dia é selecionado pelo botão "+" de cada linha)
+                    Text(
+                        text = "${stringResource(R.string.horario_missa_day_label)}: ${diaLabels[selectedDay] ?: ""}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    // Campo de horário
+                    OutlinedTextField(
+                        value = horarioInput,
+                        onValueChange = {
+                            horarioInput = it.uppercase()
+                            if (horarioDialogError != null) horarioDialogError = null
+                        },
+                        label = { Text(stringResource(R.string.horario_missa_time_label)) },
+                        placeholder = { Text(stringResource(R.string.horario_missa_time_placeholder)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (igrejaId > 0 && horarioInput.isNotBlank()) {
+                                saveHorarioMissa(igrejaId, selectedDay, horarioInput, isEditing)
+                            }
+                        }),
+                        visualTransformation = object : VisualTransformation {
+                            override fun filter(text: AnnotatedString): TransformedText {
+                                val digitsOnly = text.text.filter { it.isDigit() }
+                                val formatted = StringBuilder()
+                                digitsOnly.forEachIndexed { index, char ->
+                                    if (index == 2) formatted.append(':')
+                                    formatted.append(char)
+                                }
+                                return TransformedText(
+                                    AnnotatedString(formatted.toString()),
+                                    object : OffsetMapping {
+                                        override fun originalToTransformed(offset: Int): Int = offset + (if (offset > 2) 1 else 0)
+                                        override fun transformedToOriginal(offset: Int): Int = offset - (if (offset > 2) 1 else 0)
+                                    }
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("horario_missa_time_input"),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        )
+                    )
+
+                    if (horarioDialogError != null) {
+                        Text(
+                            text = horarioDialogError ?: "",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (igrejaId > 0 && horarioInput.isNotBlank()) {
+                            saveHorarioMissa(igrejaId, selectedDay, horarioInput, isEditing)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("save_horario_missa_button")
+                ) {
+                    Text("Salvar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showAddHorarioDialog = false
+                    editingHorarioDiaSemana = null
+                    editingHorarioValor = null
+                    horarioInput = ""
+                    horarioDialogError = null
+                    horarioDiaSelecionado = 1
+                }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     // Ao estar autenticado na aba Coordenador, o botão Voltar desconecta a sessão e retorna à tela de bloqueio
     BackHandler(enabled = isAuthorized) {
         logout()
@@ -811,13 +1141,14 @@ fun CoordenadorScreen(
                 modifier = modifier
             )
         } else {
+            val context = LocalContext.current
             CoordenadorLockScreen(
                 passwordInput = lockPasswordInput,
                 onPasswordChange = {
                     lockPasswordInput = it
                     if (lockErrorMessage != null) lockErrorMessage = null
                 },
-                onLoginClick = { executarLogin(lockPasswordInput) },
+                onLoginClick = { executarLogin(lockPasswordInput, context) },
                 errorMessage = lockErrorMessage,
                 isOnline = isOnline,
                 isDark = isDark,
@@ -1106,7 +1437,7 @@ fun CoordenadorScreen(
                                                             fontSize = 14.sp
                                                         )
                                                         Text(
-                                                            text = "Chave: ${itemCoord.chaveAcesso} ${if (itemCoord.isAdmin) "• Administrador" else "• Coordenador"}",
+                                                            text = "${if (SecurityUtils.isHash(itemCoord.chaveAcesso.trim())) "Chave: [Hash PBKDF2]" else "Chave: ${itemCoord.chaveAcesso}"} ${if (itemCoord.isAdmin) "• Administrador" else "• Coordenador"}",
                                                             fontSize = 12.sp,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
@@ -1315,61 +1646,327 @@ fun CoordenadorScreen(
                     }
                 }
 
-                // Seção de Importação de Escala (Novo Fluxo: Gemini 2.5 Flash + Scanner ML Kit + Revisão Humana)
+                // Seção de Gerenciamento de Horários de Missa
                 item {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { mostrandoTelaImportacao = true }
-                            .testTag("card_abrir_importacao_escala"),
+                            .testTag("card_horarios_missa"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.secondary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AccessTime,
+                                            contentDescription = stringResource(R.string.horario_missa_content_desc),
+                                            tint = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(12.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.horario_missa_title),
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.horario_missa_subtitle),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                // Botão inserir exemplos
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedChurch?.let { insertDefaultHorarios(it.id) }
+                                    },
+                                    enabled = selectedChurch != null && !isLoadingHorarios,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("btn_inserir_exemplos_horarios")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(stringResource(R.string.horario_missa_insert_defaults), fontSize = 12.sp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (selectedChurch == null) {
+                                Text(
+                                    text = stringResource(R.string.horario_missa_no_church_selected),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                )
+                            } else if (isLoadingHorarios) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.loading),
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                // Dias da semana em ordem: 1=Segunda ... 7=Domingo
+                                val diasOrdenados = listOf(1, 2, 3, 4, 5, 6, 7)
+                                val diaLabels = mapOf(
+                                    1 to stringResource(R.string.dia_semana_segunda),
+                                    2 to stringResource(R.string.dia_semana_terca),
+                                    3 to stringResource(R.string.dia_semana_quarta),
+                                    4 to stringResource(R.string.dia_semana_quinta),
+                                    5 to stringResource(R.string.dia_semana_sexta),
+                                    6 to stringResource(R.string.dia_semana_sabado),
+                                    7 to stringResource(R.string.dia_semana_domingo)
+                                )
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    diasOrdenados.forEach { diaSemana ->
+                                        val horariosDoDia = horariosMissa[diaSemana] ?: emptyList()
+                                        val label = diaLabels[diaSemana] ?: ""
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            // Label do dia
+                                            Text(
+                                                text = label,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier
+                                                    .width(100.dp)
+                                                    .padding(start = 4.dp)
+                                            )
+
+                                            // Horários ou botão adicionar
+                                            if (horariosDoDia.isNotEmpty()) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    horariosDoDia.forEach { horario ->
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .padding(horizontal = 2.dp)
+                                                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Row(
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = horario,
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    fontFamily = FontFamily.Monospace,
+                                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                                )
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        openEditHorarioDialog(diaSemana, horario)
+                                                                    },
+                                                                    modifier = Modifier.size(28.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Edit,
+                                                                        contentDescription = "Editar $horario",
+                                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                }
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        removeHorarioMissa(selectedChurch!!.id, diaSemana, horario)
+                                                                    },
+                                                                    modifier = Modifier.size(28.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Delete,
+                                                                        contentDescription = "Excluir $horario",
+                                                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    // Botão adicionar mais
+                                                    IconButton(
+                                                        onClick = { openAddHorarioDialog(diaSemana) },
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .padding(start = 4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Add,
+                                                            contentDescription = "Adicionar horário para $label",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                // Sem horários - botão adicionar
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.horario_missa_empty),
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    IconButton(
+                                                        onClick = { openAddHorarioDialog(diaSemana) },
+                                                        modifier = Modifier.size(32.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Add,
+                                                            contentDescription = "Adicionar horário para $label",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Seção de Importação de Escala (Excel, CSV, PDF, Foto) - Excel como principal
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("card_importacao_escala_opcoes"),
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DocumentScanner,
-                                    contentDescription = "Importar Escala",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UploadFile,
+                                        contentDescription = "Importar Escala",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Importar Escala",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Selecione o formato do arquivo para importar",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
 
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Importar Escala por Foto / Documento",
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
+                            // Botões de formato - Excel como principal
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                CoordenadorImportFormatButton(
+                                    label = stringResource(R.string.importar_format_excel),
+                                    icon = Icons.Filled.TableChart,
+                                    description = "Planilha .xlsx ou .xls",
+                                    onClick = { launchFilePicker("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") }
                                 )
-                                Text(
-                                    text = "Escanear tabela impressa com IA Gemini e revisar antes de gravar",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                CoordenadorImportFormatButton(
+                                    label = stringResource(R.string.importar_format_csv),
+                                    icon = Icons.Filled.Description,
+                                    description = "CSV ou texto .csv/.txt",
+                                    onClick = { launchFilePicker("text/csv") }
+                                )
+                                CoordenadorImportFormatButton(
+                                    label = stringResource(R.string.importar_format_pdf),
+                                    icon = Icons.Filled.PictureAsPdf,
+                                    description = "Documento PDF",
+                                    onClick = { launchFilePicker("application/pdf") }
+                                )
+                                CoordenadorImportFormatButton(
+                                    label = stringResource(R.string.importar_format_photos),
+                                    icon = Icons.Filled.AddPhotoAlternate,
+                                    description = "Foto/Imagem (OCR local)",
+                                    onClick = { launchFilePicker("image/*") }
                                 )
                             }
-
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
                     }
                 }
@@ -1485,7 +2082,7 @@ fun CoordenadorScreen(
                                 // Postos List with inline click to edit
                                 dia.postos.forEachIndexed { index, posto ->
                                     key(posto.escalacaoId) {
-                                        val postoInteractionSource = remember(posto.escalacaoId, posto.pessoaNome, posto.funcao) { MutableInteractionSource() }
+                                        val postoInteractionSource = remember(posto.escalacaoId, posto.pessoaNome, posto.funcao, posto.horario) { MutableInteractionSource() }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1504,12 +2101,21 @@ fun CoordenadorScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = DateUtils.normalizarFuncao(posto.funcao),
-                                            fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = DateUtils.normalizarFuncao(posto.funcao),
+                                                fontSize = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (posto.horario.isNotBlank()) {
+                                                Text(
+                                                    text = posto.horario,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
 
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1647,7 +2253,7 @@ private fun CoordenadorLockScreen(
                 modifier = Modifier.size(14.dp)
             )
             Text(
-                text = if (isOnline) "Online • Acessos sincronizados" else "Offline • Validação local ativa",
+                text = if (isOnline) stringResource(R.string.coordenador_online_status) else stringResource(R.string.coordenador_offline_status),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1661,8 +2267,8 @@ private fun CoordenadorLockScreen(
             value = passwordInput,
             onValueChange = onPasswordChange,
             enabled = !isLockedOut && !isLoading,
-            placeholder = { Text(if (isLockedOut) "Aguarde o desbloqueio..." else "Código de acesso") },
-            label = { Text("Código de acesso") },
+            placeholder = { Text(if (isLockedOut) stringResource(R.string.coordenador_locked_out) else stringResource(R.string.coordenador_access_code_label)) },
+            label = { Text(stringResource(R.string.coordenador_access_code_label)) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Default.Key,
@@ -1674,7 +2280,7 @@ private fun CoordenadorLockScreen(
                 IconButton(onClick = { isPasswordVisible = !isPasswordVisible }, enabled = !isLockedOut && !isLoading) {
                     Icon(
                         imageVector = if (isPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = if (isPasswordVisible) "Ocultar código" else "Exibir código",
+                        contentDescription = if (isPasswordVisible) stringResource(R.string.a11y_hide_password) else stringResource(R.string.a11y_show_password),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1711,7 +2317,7 @@ private fun CoordenadorLockScreen(
                     .padding(12.dp)
             ) {
                 Text(
-                    text = errorMessage,
+                    text = errorMessage!!,
                     color = errorColors.text,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
@@ -2172,6 +2778,53 @@ private fun PrimeiroAcessoScreen(
                     Text("Voltar")
                 }
             }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoordenadorImportFormatButton(
+    label: String,
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = description,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(14.dp)
         )
     }
 }

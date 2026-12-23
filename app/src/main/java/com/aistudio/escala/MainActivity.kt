@@ -320,7 +320,6 @@ fun EscalaApp(
                         dataVersion = dataVersion
                     )
                     2 -> ImportarEscalaScreen(
-                        repository = repository,
                         onImportSuccess = { _ ->
                             dataVersion++
                         }

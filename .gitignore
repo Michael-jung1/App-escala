@@ -15,3 +15,8 @@ app/release/
 /kotlin-profile/
 /wrapper/
 /android/
+# Real data files (not for repo)
+*.db
+*.xlsx
+*.json
+!app/src/main/assets/escala.db

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,7 +40,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import com.aistudio.escala.ui.components.pressScale
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,27 +59,53 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.aistudio.escala.R
 import com.aistudio.escala.data.EscalacaoPessoa
 import com.aistudio.escala.data.EscalaRepository
 import com.aistudio.escala.ui.components.ChurchBadge
 import com.aistudio.escala.ui.components.ChurchDotIndicator
 import com.aistudio.escala.ui.components.PastBadge
 import com.aistudio.escala.ui.components.SearchBarWithAutocomplete
+import com.aistudio.escala.ui.components.pressScale
 import com.aistudio.escala.ui.theme.getChurchColor
 import com.aistudio.escala.ui.theme.getErrorColor
 import com.aistudio.escala.ui.theme.getSuccessColor
 import com.aistudio.escala.util.DateUtils
 import com.aistudio.escala.util.PreferencesManager
 import com.aistudio.escala.util.SearchUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Estados possíveis da busca.
+ * Substitui o nullable `results` por um modelo explícito e seguro.
+ */
+sealed interface SearchState {
+    data class Idle(val lastQuery: String = "") : SearchState
+    data class Loading(val query: String) : SearchState
+    data class Results(val query: String, val escalacoes: List<EscalacaoPessoa>) : SearchState
+    data class Error(val query: String, val message: String) : SearchState
+
+    companion object {
+        fun idle(): SearchState = Idle()
+        fun loading(query: String): SearchState = Loading(query)
+        fun results(query: String, escalacoes: List<EscalacaoPessoa>): SearchState = Results(query, escalacoes)
+        fun error(query: String, message: String): SearchState = Error(query, message)
+    }
+}
 
 enum class FiltroTempoMinhaEscala {
     FUTURAS,   // Foco inicial nas escalas presentes e futuras
@@ -105,91 +132,158 @@ fun MinhaEscalaScreen(
 
     val initialName = userFilter.ifBlank { preferencesManager.nomeUsuario ?: "" }
     var searchInput by remember { mutableStateOf(initialName) }
-    var currentSearchedName by remember { mutableStateOf(initialName) }
+
+    // Estado unificado de busca — elimina race conditions e estados inválidos
+    var searchState by remember { mutableStateOf<SearchState>(SearchState.idle()) }
+
+    // Lista de todas as pessoas cadastradas (para autocomplete)
     var allPeople by remember { mutableStateOf<List<String>>(emptyList()) }
+    var allPeopleLoaded by remember { mutableStateOf(false) }
 
-    var results by remember { mutableStateOf<List<EscalacaoPessoa>?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    // Token de busca para descartar respostas obsoletas (race condition fix)
+    val searchToken = remember { AtomicInteger(0) }
 
-    // Rule 3: Defaults initially to future/current scales
+    // Job ativo da busca atual — permite cancelamento explícito
+    var activeSearchJob by remember { mutableStateOf<Job?>(null) }
+
+    val context = LocalContext.current
+
+    // Estado do filtro de tempo (precisa estar antes dos LaunchedEffect que o usam)
     var filtroTempo by remember { mutableStateOf(FiltroTempoMinhaEscala.FUTURAS) }
 
-    // Synchronize if userFilter changes externally
-    LaunchedEffect(userFilter) {
-        if (userFilter != currentSearchedName) {
-            searchInput = userFilter
-            currentSearchedName = userFilter
-            if (userFilter.isNotBlank()) {
-                isLoading = true
-                errorMessage = null
-                val found = repository.getEscalaPessoa(userFilter, apenasFuturas = false)
-                if (found.isEmpty()) {
-                    errorMessage = "Nenhuma escalação encontrada para \"$userFilter\"."
-                    results = null
-                } else {
-                    results = found
-                }
-                isLoading = false
-            } else {
-                results = null
-                errorMessage = null
-            }
+    /**
+     * Executa busca com tratamento de erro, cancelamento de busca anterior
+     * e token para descartar respostas obsoletas.
+     */
+    fun performSearch(query: String) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            searchState = SearchState.idle()
+            return
         }
-    }
 
-    // Load registered names on start
-    LaunchedEffect(Unit) {
-        val people = repository.getPessoas()
-        allPeople = people
-        if (currentSearchedName.isNotBlank() && results == null) {
-            isLoading = true
-            errorMessage = null
-            val found = repository.getEscalaPessoa(currentSearchedName, apenasFuturas = false)
-            if (found.isEmpty()) {
-                errorMessage = "Nenhuma escalação encontrada para \"$currentSearchedName\"."
-                results = null
-            } else {
-                results = found
-            }
-            isLoading = false
-        }
-    }
+        // Cancela busca anterior se houver
+        activeSearchJob?.cancel()
 
-    fun executeSearch(nameToSearch: String) {
-        val cleanName = nameToSearch.trim()
-        if (cleanName.isEmpty()) return
         focusManager.clearFocus()
-        isLoading = true
-        errorMessage = null
-        results = null
+        val currentToken = searchToken.incrementAndGet()
+        searchState = SearchState.loading(cleanQuery)
 
-        coroutineScope.launch {
-            // Resolve exact or fuzzy match from registered people, or use normalized search in repository
-            val resolvedName = SearchUtils.encontrarMelhorPessoa(allPeople, cleanName) ?: cleanName
-            val escalacoes = repository.getEscalaPessoa(resolvedName, apenasFuturas = false)
-            if (escalacoes.isEmpty()) {
-                errorMessage = "Não encontramos ninguém com o nome \"$cleanName\" na escala. Verifique a grafia ou selecione uma das opções sugeridas."
-                results = null
-            } else {
-                results = escalacoes
-                currentSearchedName = resolvedName
-                searchInput = resolvedName
-                preferencesManager.nomeUsuario = resolvedName
-                onUserFilterChanged(resolvedName)
+        activeSearchJob = coroutineScope.launch {
+            try {
+                // Resolve match exato ou fuzzy na lista de pessoas cadastradas
+                val resolvedName = SearchUtils.encontrarMelhorPessoa(allPeople, cleanQuery) ?: cleanQuery
+
+                // Verifica se a busca ainda é a mais recente (token não mudou)
+                if (currentToken != searchToken.get()) {
+                    return@launch // Busca obsoleta — descarta resultado
+                }
+
+                // Busca no repositório (já roda em IO via repository implementation)
+                val escalacoes = repository.getEscalaPessoa(resolvedName, apenasFuturas = false)
+
+                // Verifica token novamente após chamada de rede/BD
+                if (currentToken != searchToken.get()) {
+                    return@launch
+                }
+
+                if (escalacoes.isEmpty()) {
+                    searchState = SearchState.error(
+                        cleanQuery,
+                        context.getString(R.string.minha_escala_name_not_found, cleanQuery)
+                    )
+                } else {
+                    searchState = SearchState.results(resolvedName, escalacoes)
+                    // Atualiza estado derivado e preferências
+                    searchInput = resolvedName
+                    preferencesManager.nomeUsuario = resolvedName
+                    onUserFilterChanged(resolvedName)
+                }
+            } catch (e: Exception) {
+                // Verifica token antes de reportar erro
+                if (currentToken == searchToken.get()) {
+                    searchState = SearchState.error(
+                        cleanQuery,
+                        context.getString(R.string.minha_escala_search_error, e.message ?: "Erro desconhecido")
+                    )
+                }
+            } finally {
+                // Garante que loading termina se a busca ainda for a atual
+                if (currentToken == searchToken.get() && searchState is SearchState.Loading) {
+                    searchState = SearchState.error(
+                        cleanQuery,
+                        context.getString(R.string.minha_escala_search_error, "Busca cancelada")
+                    )
+                }
+                activeSearchJob = null
             }
-            isLoading = false
         }
     }
 
-    // Limpeza automática de resultados ao apagar todo o texto do campo (desfazendo a busca anterior)
+    /**
+     * Recarrega lista de pessoas cadastradas (pull-to-refresh ou inicialização).
+     */
+    fun loadAllPeople() {
+        coroutineScope.launch {
+            try {
+                val people = repository.getPessoas()
+                allPeople = people
+                allPeopleLoaded = true
+            } catch (e: Exception) {
+                allPeople = emptyList()
+                allPeopleLoaded = true
+                // Log silencioso — autocomplete apenas não funciona, não quebra a tela
+            }
+        }
+    }
+
+    // Sincroniza se userFilter muda externamente (ex.: deep link, navegação)
+    LaunchedEffect(userFilter) {
+        if (userFilter != searchInput) {
+            searchInput = userFilter
+            // Dispara busca se veio nome válido
+            if (userFilter.isNotBlank()) {
+                performSearch(userFilter)
+            } else {
+                searchState = SearchState.idle()
+            }
+        }
+    }
+
+    // Carrega lista de pessoas cadastradas na inicialização
+    LaunchedEffect(Unit) {
+        loadAllPeople()
+    }
+
+    // Limpeza automática ao apagar todo o texto do campo
     LaunchedEffect(searchInput) {
-        if (searchInput.trim().isEmpty() && currentSearchedName.isNotEmpty()) {
-            currentSearchedName = ""
-            results = null
-            errorMessage = null
+        if (searchInput.trim().isEmpty() && searchState is SearchState.Results) {
+            searchState = SearchState.idle()
             preferencesManager.nomeUsuario = ""
             onUserFilterChanged("")
+        }
+    }
+
+    // Cleanup ao descartar a composição
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            activeSearchJob?.cancel()
+        }
+    }
+
+    // Deriva valores para UI a partir do estado unificado
+    val currentSearchState = searchState
+    val isLoading by remember(currentSearchState) { derivedStateOf { currentSearchState is SearchState.Loading } }
+    val errorMessage by remember(currentSearchState) { derivedStateOf { (currentSearchState as? SearchState.Error)?.message } }
+    val results by remember(currentSearchState) { derivedStateOf { (currentSearchState as? SearchState.Results)?.escalacoes } }
+    val currentSearchedName by remember(currentSearchState) {
+        derivedStateOf {
+            when (currentSearchState) {
+                is SearchState.Results -> currentSearchState.query
+                is SearchState.Loading -> currentSearchState.query
+                is SearchState.Error -> currentSearchState.query
+                is SearchState.Idle -> currentSearchState.lastQuery
+            }
         }
     }
 
@@ -202,18 +296,41 @@ fun MinhaEscalaScreen(
         item {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Minha escala",
+                text = stringResource(R.string.minha_escala_subtitle),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                text = "Onde e quando eu sirvo",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.minha_escala_title_full),
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                // Botão de refresh para recarregar lista de pessoas
+                if (allPeopleLoaded) {
+                    IconButton(
+                        onClick = { loadAllPeople() },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("btn_refresh_people")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.minha_escala_refresh_people),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
 
         // Search bar with autocomplete
@@ -221,19 +338,17 @@ fun MinhaEscalaScreen(
             SearchBarWithAutocomplete(
                 value = searchInput,
                 onValueChange = { searchInput = it },
-                onSearch = { executeSearch(it) },
+                onSearch = { performSearch(it) },
                 onClear = {
                     searchInput = ""
-                    currentSearchedName = ""
-                    results = null
-                    errorMessage = null
+                    searchState = SearchState.idle()
                     preferencesManager.nomeUsuario = ""
                     onUserFilterChanged("")
                 },
                 allPeople = allPeople,
-                placeholderText = "Digite seu nome (ex: Michael)",
+                placeholderText = stringResource(R.string.minha_escala_search_placeholder_example),
                 showSearchButton = true,
-                debounceMillis = 0L,
+                debounceMillis = 300L, // Aumentado de 0 para 300ms
                 testTagInput = "name_search_input"
             )
         }
@@ -299,7 +414,7 @@ fun MinhaEscalaScreen(
                         ) {
                             Column(modifier = Modifier.padding(20.dp)) {
                                 Text(
-                                    text = "Próxima escalação de $currentSearchedName",
+                                    text = stringResource(R.string.minha_escala_next_heading, currentSearchedName),
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                                     fontWeight = FontWeight.Medium
@@ -372,7 +487,7 @@ fun MinhaEscalaScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Ver datas de $currentSearchedName no Calendário",
+                                        text = stringResource(R.string.minha_escala_view_calendar, currentSearchedName),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -403,14 +518,14 @@ fun MinhaEscalaScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "Sem próximas escalações",
+                                        text = stringResource(R.string.minha_escala_no_upcoming),
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                                 Text(
-                                    text = "$currentSearchedName não tem escalas futuras pendentes. Todas as ${escalasPassadas.size} escalas já foram concluídas.",
+                                    text = stringResource(R.string.minha_escala_all_completed, currentSearchedName, escalasPassadas.size),
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
@@ -425,7 +540,7 @@ fun MinhaEscalaScreen(
                                         ),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Ver histórico (${escalasPassadas.size})", fontSize = 12.sp)
+                                        Text(stringResource(R.string.minha_escala_view_history, escalasPassadas.size), fontSize = 12.sp)
                                     }
                                     Button(
                                         onClick = onNavigateToCalendar,
@@ -437,7 +552,7 @@ fun MinhaEscalaScreen(
                                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Calendário", fontSize = 12.sp)
+                                        Text(stringResource(R.string.minha_escala_calendar_button), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -525,7 +640,7 @@ fun MinhaEscalaScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Próximas",
+                                text = stringResource(R.string.minha_escala_upcoming_tab),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -559,7 +674,7 @@ fun MinhaEscalaScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Concluídas",
+                                text = stringResource(R.string.minha_escala_completed_tab),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -581,7 +696,7 @@ fun MinhaEscalaScreen(
                                 onClick = { filtroTempo = FiltroTempoMinhaEscala.FUTURAS },
                                 label = {
                                     Text(
-                                        text = "Próximas (${escalasFuturas.size})",
+                                        text = stringResource(R.string.minha_escala_upcoming_count, escalasFuturas.size),
                                         fontSize = 12.sp,
                                         fontWeight = if (filtroTempo == FiltroTempoMinhaEscala.FUTURAS) FontWeight.Bold else FontWeight.Normal
                                     )
@@ -608,7 +723,7 @@ fun MinhaEscalaScreen(
                                 onClick = { filtroTempo = FiltroTempoMinhaEscala.HISTORICO },
                                 label = {
                                     Text(
-                                        text = "Histórico (${escalasPassadas.size})",
+                                        text = stringResource(R.string.minha_escala_history_count, escalasPassadas.size),
                                         fontSize = 12.sp,
                                         fontWeight = if (filtroTempo == FiltroTempoMinhaEscala.HISTORICO) FontWeight.Bold else FontWeight.Normal
                                     )
@@ -635,7 +750,7 @@ fun MinhaEscalaScreen(
                                 onClick = { filtroTempo = FiltroTempoMinhaEscala.TODAS },
                                 label = {
                                     Text(
-                                        text = "Todas (${todasEscalas.size})",
+                                        text = stringResource(R.string.minha_escala_all_count, todasEscalas.size),
                                         fontSize = 12.sp
                                     )
                                 },
@@ -673,9 +788,9 @@ fun MinhaEscalaScreen(
                             ) {
                                 Text(
                                     text = if (filtroTempo == FiltroTempoMinhaEscala.FUTURAS) {
-                                        "Nenhuma próxima escala encontrada para $currentSearchedName."
+                                        stringResource(R.string.minha_escala_no_upcoming_for_user, currentSearchedName)
                                     } else {
-                                        "Nenhuma escala registrada no histórico."
+                                        stringResource(R.string.minha_escala_no_history)
                                     },
                                     fontSize = 14.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -691,7 +806,7 @@ fun MinhaEscalaScreen(
                                             contentColor = MaterialTheme.colorScheme.onPrimary
                                         )
                                     ) {
-                                        Text("Ver ${escalasPassadas.size} escalas no Histórico", fontSize = 12.sp)
+                                        Text(stringResource(R.string.minha_escala_view_history, escalasPassadas.size), fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -759,7 +874,7 @@ fun MinhaEscalaScreen(
                                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                                 ) {
                                                     Text(
-                                                        text = "Hoje",
+                                                        text = stringResource(R.string.minha_escala_today),
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = MaterialTheme.colorScheme.onPrimary
@@ -790,7 +905,8 @@ fun MinhaEscalaScreen(
         }
 
         // Empty state when nothing searched yet
-        if (results == null && errorMessage == null && !isLoading) {
+        val currentSearchStateForEmpty = searchState
+        if (currentSearchStateForEmpty is SearchState.Idle && !isLoading && errorMessage == null) {
             item {
                 Column(
                     modifier = Modifier
@@ -806,7 +922,7 @@ fun MinhaEscalaScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Digite seu nome como aparece na escala para ver seus próximos dias de serviço.",
+                        text = stringResource(R.string.minha_escala_empty_state),
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 20.sp,
@@ -821,4 +937,5 @@ fun MinhaEscalaScreen(
             Spacer(modifier = Modifier.height(32.dp))
         }
     }
+
 }

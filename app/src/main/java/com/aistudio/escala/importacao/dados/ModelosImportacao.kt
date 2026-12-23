@@ -19,7 +19,7 @@ enum class Confianca {
 @Serializable
 data class LinhaEscala(
     val data: String,
-    val horario: String,
+    val horario: String? = null,  // Nullable: a escala original pode não ter horário; será preenchido por padrão da igreja ou na revisão
     val igreja: String,
     val funcao: String,
     val nome: String,

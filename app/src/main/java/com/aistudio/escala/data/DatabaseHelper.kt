@@ -3,26 +3,28 @@ package com.aistudio.escala.data
 import android.content.ContentValues
 import android.content.Context
 import android.util.Log
-import com.aistudio.escala.util.DateUtils
-import com.aistudio.escala.util.SearchUtils
 import com.aistudio.escala.sync.EscalacaoSync
 import com.aistudio.escala.sync.PeriodoSync
 import com.aistudio.escala.sync.PostoSync
+import com.aistudio.escala.util.DateUtils
+import com.aistudio.escala.util.SearchUtils
 import com.aistudio.escala.util.SecurityUtils
-import net.sqlcipher.database.SQLiteDatabase
-import net.sqlcipher.database.SQLiteOpenHelper
+import net.zetetic.database.sqlcipher.SQLiteDatabase
+import net.zetetic.database.sqlcipher.SQLiteOpenHelper
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.nio.charset.StandardCharsets
 
 class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
     companion object {
         private const val TAG = "DatabaseHelper"
         const val DB_NAME = "escala.db"
-        const val DB_VERSION = 2
+        const val DB_VERSION = 4
 
         @Volatile
         private var INSTANCE: DatabaseHelper? = null
@@ -40,10 +42,6 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
             return if (limpo.length > maxLength) limpo.substring(0, maxLength).trim() else limpo
         }
 
-        /**
-         * Escapa caracteres especiais do operador LIKE no SQLite (%, _ e \)
-         * permitindo que sejam tratados como literais com a cláusula ESCAPE '\'.
-         */
         fun escapeSqliteLike(input: String): String {
             return input
                 .replace("\\", "\\\\")
@@ -51,10 +49,6 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
                 .replace("_", "\\_")
         }
 
-        /**
-         * Verifica se um arquivo de banco de dados é SQLite padrão em texto puro (não criptografado).
-         * Arquivos SQLite em texto puro sempre iniciam com o cabeçalho ASCII "SQLite format 3\u0000".
-         */
         fun isPlaintextDatabase(file: File): Boolean {
             if (!file.exists() || file.length() < 16) return false
             return try {
@@ -62,7 +56,7 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
                     val header = ByteArray(16)
                     val bytesRead = input.read(header)
                     if (bytesRead == 16) {
-                        val headerStr = String(header, Charsets.US_ASCII)
+                        val headerStr = String(header, StandardCharsets.US_ASCII)
                         headerStr.startsWith("SQLite format 3")
                     } else {
                         false
@@ -78,22 +72,58 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
                 INSTANCE ?: DatabaseHelper(context.applicationContext).also { INSTANCE = it }
             }
         }
+
+        fun agoraISO(): String {
+            return LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        }
+
+        fun formatarDataServicoNativo(isoDateStr: String): String {
+            val localDate = try {
+                LocalDate.parse(isoDateStr.trim(), DateTimeFormatter.ISO_LOCAL_DATE)
+            } catch (e: Exception) {
+                return isoDateStr.trim()
+            }
+            val nomeDiaSemana = when (localDate.dayOfWeek.value) {
+                1 -> "Segunda"
+                2 -> "Terça"
+                3 -> "Quarta"
+                4 -> "Quinta"
+                5 -> "Sexta"
+                6 -> "Sábado"
+                7 -> "Domingo"
+                else -> ""
+            }
+            return "%s %02d".format(Locale.ROOT, nomeDiaSemana, localDate.dayOfMonth)
+        }
     }
 
     val passphrase: String
         get() = SecurityUtils.getDatabasePassphrase(context)
 
-    val writableDatabase: SQLiteDatabase
-        get() = getWritableDatabase(passphrase)
+    // SQLCipher 4.6+: não existe mais getWritableDatabase(String password).
+    // Usamos openOrCreateDatabase diretamente com a senha.
+    // Sobrescreve as propriedades da classe base SQLiteOpenHelper.
+    override val writableDatabase: SQLiteDatabase
+        get() = SQLiteDatabase.openOrCreateDatabase(
+            context.getDatabasePath(DB_NAME).absolutePath,
+            passphrase,
+            null,
+            null
+        )
 
-    val readableDatabase: SQLiteDatabase
-        get() = getReadableDatabase(passphrase)
+    override val readableDatabase: SQLiteDatabase
+        get() = SQLiteDatabase.openOrCreateDatabase(
+            context.getDatabasePath(DB_NAME).absolutePath,
+            passphrase,
+            null,
+            null
+        )
 
     init {
         try {
-            SQLiteDatabase.loadLibs(context)
+            System.loadLibrary("sqlcipher")
         } catch (e: Throwable) {
-            Log.e(TAG, "Falha ao carregar bibliotecas nativas do SQLCipher", e)
+            Log.e(TAG, "Falha ao carregar biblioteca nativa do SQLCipher", e)
         }
         ensureEncryptedDatabase()
     }
@@ -105,7 +135,6 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         val tempPlainFile = File(context.cacheDir, "temp_escala_plain.db")
         try {
             if (!dbFile.exists()) {
-                // Primeira execução: copia o escala.db de assets para arquivo temporário e criptografa em repouso
                 Log.d(TAG, "Primeira execução: copiando escala.db de assets e criptografando com SQLCipher...")
                 context.assets.open(DB_NAME).use { input ->
                     FileOutputStream(tempPlainFile).use { output ->
@@ -113,9 +142,10 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
                     }
                 }
                 encryptPlaintextDatabase(tempPlainFile, dbFile, passphrase)
+                val db = writableDatabase
+                onCreate(db)
                 Log.d(TAG, "Banco escala.db criado e criptografado com sucesso em repouso.")
             } else if (isPlaintextDatabase(dbFile)) {
-                // Migração transparente de banco legado em texto puro para criptografado em repouso
                 Log.d(TAG, "Detectado escala.db em texto puro. Migrando dados para formato criptografado SQLCipher...")
                 if (tempPlainFile.exists()) tempPlainFile.delete()
                 val renamed = dbFile.renameTo(tempPlainFile)
@@ -137,12 +167,10 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         } finally {
             if (tempPlainFile.exists()) {
                 try {
-                    // Sanitiza o arquivo temporário sobrescrevendo os primeiros bytes antes de excluir
                     tempPlainFile.writeBytes(ByteArray(minOf(tempPlainFile.length().toInt(), 4096)))
                 } catch (_: Exception) {}
                 tempPlainFile.delete()
             }
-            // Limpa eventuais arquivos residuais de WAL/SHM legados
             File(dbFile.parentFile, "$DB_NAME-wal").delete()
             File(dbFile.parentFile, "$DB_NAME-shm").delete()
             File(dbFile.parentFile, "$DB_NAME-journal").delete()
@@ -153,28 +181,35 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         if (targetEncryptedFile.exists()) {
             targetEncryptedFile.delete()
         }
-        val plainDb = SQLiteDatabase.openOrCreateDatabase(sourcePlainFile, "", null)
+        val plainDb = SQLiteDatabase.openOrCreateDatabase(sourcePlainFile.absolutePath, "", null, null)
         try {
             val escapedPath = targetEncryptedFile.absolutePath.replace("'", "''")
             val escapedKey = key.replace("'", "''")
-            plainDb.rawExecSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY '$escapedKey';")
-            plainDb.rawExecSQL("SELECT sqlcipher_export('encrypted');")
-            plainDb.rawExecSQL("DETACH DATABASE encrypted;")
+            plainDb.execSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY '$escapedKey';")
+            plainDb.execSQL("SELECT sqlcipher_export('encrypted');")
+            plainDb.execSQL("DETACH DATABASE encrypted;")
         } finally {
             plainDb.close()
         }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
-        // Database is copied from pre-populated asset
         garantirColunaIsAdmin(db)
         garantirColunaVersaoSync(db)
+        garantirColunaHorario(db)
+        criarTabelaHorarioMissa(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         Log.d(TAG, "Upgrading database from version $oldVersion to $newVersion")
         if (oldVersion < 2) {
             garantirColunaIsAdmin(db)
+        }
+        if (oldVersion < 3) {
+            garantirColunaHorario(db)
+        }
+        if (oldVersion < 4) {
+            criarTabelaHorarioMissa(db)
         }
         garantirColunaVersaoSync(db)
     }
@@ -183,6 +218,7 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         super.onOpen(db)
         garantirColunaIsAdmin(db)
         garantirColunaVersaoSync(db)
+        garantirColunaHorario(db)
         garantirMigracaoHashes(db)
     }
 
@@ -256,6 +292,28 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         }
     }
 
+    private fun garantirColunaHorario(db: SQLiteDatabase) {
+        try {
+            var columnExists = false
+            val cursor = db.rawQuery("PRAGMA table_info(posto)", null)
+            cursor.use { c ->
+                while (c.moveToNext()) {
+                    val colName = c.getString(1)
+                    if (colName.equals("horario", ignoreCase = true)) {
+                        columnExists = true
+                        break
+                    }
+                }
+            }
+            if (!columnExists) {
+                db.execSQL("ALTER TABLE posto ADD COLUMN horario TEXT DEFAULT ''")
+                Log.d(TAG, "Coluna horario adicionada com sucesso à tabela posto.")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao garantir coluna horario", e)
+        }
+    }
+
     fun listarIgrejas(): List<Igreja> {
         val list = mutableListOf<Igreja>()
         val db = readableDatabase
@@ -310,7 +368,6 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         val db = readableDatabase
         val hoje = LocalDate.now()
 
-        // 1. Tenta consulta direta com LIKE e o termo fornecido
         val cursor = db.rawQuery(
             """
             SELECT
@@ -358,8 +415,6 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
             }
         }
 
-        // 2. Se a busca direta não retornar nada (ou para termos com acentos/typos como "joao" vs "João"),
-        // busca todas as escalações e aplica normalização NFD e fuzzy search do SearchUtils
         if (list.isEmpty()) {
             val cursorAll = db.rawQuery(
                 """
@@ -380,21 +435,21 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
 
             cursorAll.use { c ->
                 while (c.moveToNext()) {
-                    val pessoaNome = c.getString(5)
-                    if (SearchUtils.correspondeBusca(pessoaNome, trimmed)) {
-                        val escalacaoId = c.getLong(0)
-                        val igreja = c.getString(1)
-                        val funcao = c.getString(2)
-                        val data = c.getString(3)
-                        val periodo = c.getString(4)
+                    val escalacaoId = c.getLong(0)
+                    val igreja = c.getString(1)
+                    val funcao = c.getString(2)
+                    val data = c.getString(3)
+                    val periodo = c.getString(4)
+                    val pessoa = c.getString(5) ?: ""
 
-                        val localDate = DateUtils.converterDataServico(data, periodo)
-                        val dataReal = localDate?.let { DateUtils.formatarISO(it.year, it.monthValue, it.dayOfMonth) }
+                    val localDate = DateUtils.converterDataServico(data, periodo)
+                    val dataReal = localDate?.let { DateUtils.formatarISO(it.year, it.monthValue, it.dayOfMonth) }
 
-                        if (apenasFuturas && localDate != null && localDate.isBefore(hoje)) {
-                            continue
-                        }
+                    if (apenasFuturas && localDate != null && localDate.isBefore(hoje)) {
+                        continue
+                    }
 
+                    if (SearchUtils.normalizarTexto(pessoa).contains(SearchUtils.normalizarTexto(trimmed), ignoreCase = true)) {
                         list.add(
                             EscalacaoPessoa(
                                 escalacaoId = escalacaoId,
@@ -411,7 +466,6 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
             }
         }
 
-        list.sortWith(compareBy({ it.dataReal == null }, { it.dataReal ?: "" }))
         return list
     }
 
@@ -421,16 +475,18 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         val cursor = db.rawQuery(
             """
             SELECT
-                escalacao.id AS escalacao_id,
+                escalacao.id,
                 igreja.nome AS igreja,
-                posto.funcao AS funcao,
-                escalacao.pessoa_nome AS pessoa
+                posto.funcao,
+                escalacao.pessoa_nome,
+                escalacao.pessoa_user_id,
+                periodo_escala.referencia AS periodo
             FROM escalacao
             JOIN posto ON posto.id = escalacao.posto_id
             JOIN periodo_escala ON periodo_escala.id = posto.periodo_escala_id
             JOIN igreja ON igreja.id = periodo_escala.igreja_id
             WHERE escalacao.data_servico = ? COLLATE NOCASE
-            ORDER BY igreja.nome, posto.ordem_na_planilha
+            ORDER BY posto.ordem_na_planilha, igreja.nome
             """.trimIndent(),
             arrayOf(dataServico)
         )
@@ -454,7 +510,9 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         val db = readableDatabase
         val cursor = db.rawQuery(
             """
-            SELECT DISTINCT escalacao.data_servico, periodo_escala.referencia
+            SELECT DISTINCT
+                escalacao.data_servico AS data,
+                periodo_escala.referencia AS periodo
             FROM escalacao
             JOIN posto ON posto.id = escalacao.posto_id
             JOIN periodo_escala ON periodo_escala.id = posto.periodo_escala_id
@@ -464,235 +522,119 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         )
         cursor.use { c ->
             while (c.moveToNext()) {
-                val dataServico = c.getString(0)
+                val data = c.getString(0)
                 val periodo = c.getString(1)
-                val localDate = DateUtils.converterDataServico(dataServico, periodo)
+                val localDate = DateUtils.converterDataServico(data, periodo)
                 val dataReal = localDate?.let { DateUtils.formatarISO(it.year, it.monthValue, it.dayOfMonth) }
-                list.add(
-                    DataDisponivel(
-                        dataServico = dataServico,
-                        periodo = periodo,
-                        dataReal = dataReal,
-                        localDate = localDate
+                if (localDate != null) {
+                    list.add(
+                        DataDisponivel(
+                            dataServico = data,
+                            periodo = periodo,
+                            dataReal = dataReal,
+                            localDate = localDate
+                        )
                     )
-                )
+                }
             }
         }
-        list.sortWith(compareBy({ it.localDate == null }, { it.localDate }))
         return list
     }
 
-    fun autenticarCoordenador(chaveAcesso: String): Coordenador? {
-        val chaveLimpa = chaveAcesso.trim()
-        if (chaveLimpa.isEmpty()) return null
+    // --- Autenticação de Coordenador ---
 
+    fun validarSenhaCoordenador(chaveDigitada: String): ValidacaoSenhaResult {
         val db = readableDatabase
-        var coordenador: Coordenador? = null
-
         val cursor = db.rawQuery(
-            "SELECT id, nome, chave_acesso, is_admin FROM coordenador",
+            "SELECT id, chave_acesso, is_admin FROM coordenador",
+            null
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val storedHash = c.getString(1) ?: ""
+                if (SecurityUtils.verifyAccessCode(chaveDigitada.uppercase(), storedHash)) {
+                    val isAdmin = c.getInt(2) == 1
+                    return ValidacaoSenhaResult(isValid = true, isAdmin = isAdmin)
+                }
+            }
+        }
+        return ValidacaoSenhaResult(isValid = false, isAdmin = false)
+    }
+
+    fun autenticarCoordenador(chaveAcesso: String): Coordenador? {
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT c.id, c.nome, c.chave_acesso, c.is_admin
+            FROM coordenador c
+            ORDER BY c.nome
+            """.trimIndent(),
             null
         )
         cursor.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 val nome = c.getString(1)
-                val chaveArmazenada = c.getString(2) ?: ""
-                val isAdmin = if (c.isNull(3)) false else c.getInt(3) == 1
-
-                var rehashGerado: String? = null
-                val isMatch = if (SecurityUtils.isHash(chaveLimpa)) {
-                    // Login automático com hash salvo: compara o hash com as chaves ou hashes do banco via SecurityUtils.verifyAccessCode
-                    chaveLimpa == chaveArmazenada ||
-                    SecurityUtils.verifyAccessCode(chaveArmazenada, chaveLimpa) ||
-                    SecurityUtils.verifyAccessCode(chaveLimpa, chaveArmazenada)
-                } else {
-                    SecurityUtils.verifyAccessCode(chaveLimpa.uppercase(), chaveArmazenada) { novoHash ->
-                        rehashGerado = novoHash
-                    }
-                }
-
-                if (isMatch) {
-                    val hashFinal = when {
-                        rehashGerado != null -> rehashGerado!!
-                        SecurityUtils.isLatestHash(chaveArmazenada) -> chaveArmazenada
-                        !SecurityUtils.isHash(chaveLimpa) -> SecurityUtils.hashAccessCode(chaveLimpa.uppercase())
-                        else -> chaveArmazenada
-                    }
-
-                    // Se a chave no banco precisa de rehash (ex: texto puro ou sha256 antigo), atualiza para PBKDF2
-                    if (rehashGerado != null || SecurityUtils.needsRehash(chaveArmazenada)) {
-                        val cv = ContentValues().apply { put("chave_acesso", hashFinal) }
-                        writableDatabase.update("coordenador", cv, "id = ?", arrayOf(id.toString()))
-                        Log.d(TAG, "Chave do coordenador id=$id re-hasheada para PBKDF2 com sucesso no login.")
-                    }
-
-                    // Obter igrejas associadas
-                    val igrejas = mutableListOf<Igreja>()
-                    val cursorIgrejas = db.rawQuery(
-                        """
-                        SELECT igreja.id, igreja.nome, igreja.titulo_escala, igreja.coordenadores
-                        FROM coordenador_igreja
-                        JOIN igreja ON igreja.id = coordenador_igreja.igreja_id
-                        WHERE coordenador_igreja.coordenador_id = ?
-                        ORDER BY igreja.nome
-                        """.trimIndent(),
-                        arrayOf(id.toString())
-                    )
-                    cursorIgrejas.use { ci ->
-                        while (ci.moveToNext()) {
-                            igrejas.add(
-                                Igreja(
-                                    id = ci.getLong(0),
-                                    nome = ci.getString(1),
-                                    tituloEscala = if (ci.isNull(2)) null else ci.getString(2),
-                                    coordenadores = if (ci.isNull(3)) null else ci.getString(3)
-                                )
-                            )
-                        }
-                    }
-
-                    coordenador = Coordenador(
-                        id = id,
-                        nome = nome,
-                        chaveAcesso = hashFinal, // Armazena apenas o hash seguro com salt, nunca a senha original
-                        igrejas = if (igrejas.isNotEmpty()) igrejas else listarIgrejas(),
-                        isAdmin = isAdmin
-                    )
-                    break
+                val storedHash = c.getString(2) ?: ""
+                val isAdmin = c.getInt(3) == 1
+                if (SecurityUtils.verifyAccessCode(chaveAcesso.uppercase(), storedHash)) {
+                    val igrejas = listarIgrejasDoCoordenador(id)
+                    return Coordenador(id, nome, storedHash, igrejas, isAdmin)
                 }
             }
         }
-        return coordenador
-    }
-
-    fun validarSenhaCoordenador(chaveDigitada: String): ValidacaoSenhaResult {
-        val coord = autenticarCoordenador(chaveDigitada)
-        return if (coord != null) {
-            ValidacaoSenhaResult(isValid = true, isAdmin = coord.isAdmin)
-        } else {
-            ValidacaoSenhaResult(isValid = false, isAdmin = false)
-        }
+        return null
     }
 
     fun obterSenhaCoordenador(): String {
         val db = readableDatabase
-        var hashChave = ""
-        try {
-            val cursor = db.rawQuery("SELECT id, nome, chave_acesso, is_admin FROM coordenador", null)
-            cursor.use { c ->
-                if (c.moveToFirst()) {
-                    val s = c.getString(2)
-                    if (!s.isNullOrBlank()) {
-                        hashChave = if (SecurityUtils.isHash(s)) s else SecurityUtils.hashAccessCode(s.trim().uppercase())
-                    }
-                }
+        val cursor = db.rawQuery("SELECT chave_acesso FROM coordenador WHERE is_admin = 1 LIMIT 1", null)
+        cursor.use { c ->
+            if (c.moveToNext()) {
+                return c.getString(0) ?: ""
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao obter hash da senha do coordenador", e)
         }
-        return hashChave
-    }
-
-    /**
-     * Verifica se a tabela coordenador está vazia para acionamento do fluxo de primeiro acesso.
-     */
-    fun isTabelaCoordenadorVazia(): Boolean {
-        val db = readableDatabase
-        return try {
-            val cursor = db.rawQuery("SELECT COUNT(*) FROM coordenador", null)
-            cursor.use { c ->
-                if (c.moveToFirst()) c.getInt(0) == 0 else true
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao verificar se tabela coordenador está vazia", e)
-            true
-        }
+        return ""
     }
 
     fun listarTodosCoordenadores(): List<Coordenador> {
-        val db = readableDatabase
-        val list = mutableListOf<Coordenador>()
-        try {
-            val cursor = db.rawQuery(
-                "SELECT id, nome, chave_acesso, COALESCE(is_admin, 0) FROM coordenador ORDER BY is_admin DESC, nome ASC",
-                null
-            )
-            cursor.use { c ->
-                while (c.moveToNext()) {
-                    list.add(
-                        Coordenador(
-                            id = c.getLong(0),
-                            nome = c.getString(1),
-                            chaveAcesso = "••••••••", // Mascarado para não exibir senhas ou hashes na tela
-                            igrejas = emptyList(),
-                            isAdmin = c.getInt(3) == 1
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao listar coordenadores", e)
-        }
-        return list
+        return listarCoordenadores()
     }
 
-    fun salvarCoordenadorAcesso(nome: String, chaveAcesso: String, isAdmin: Boolean): Boolean {
-        val nomeSanitizado = sanitizeInput(nome, MAX_NOME_LENGTH)
-        val chaveLimpa = sanitizeInput(chaveAcesso, MAX_CHAVE_LENGTH).uppercase()
-        if (nomeSanitizado.isEmpty() || chaveLimpa.isEmpty()) return false
+    fun isTabelaCoordenadorVazia(): Boolean {
+        val db = readableDatabase
+        val cursor = db.rawQuery("SELECT COUNT(*) FROM coordenador", null)
+        cursor.use { c ->
+            if (c.moveToNext()) {
+                return c.getInt(0) == 0
+            }
+        }
+        return true
+    }
 
-        val db = writableDatabase
+    fun salvarCoordenadorAcesso(nome: String, chave: String, isAdmin: Boolean): Boolean {
+        val hashed = SecurityUtils.hashAccessCode(chave.uppercase())
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            put("chave_acesso", hashed)
+            put("is_admin", if (isAdmin) 1 else 0)
+        }
         return try {
-            val chaveArmazenar = if (SecurityUtils.isHash(chaveLimpa)) chaveLimpa else SecurityUtils.hashAccessCode(chaveLimpa)
-            val cv = ContentValues().apply {
-                put("nome", nomeSanitizado)
-                put("chave_acesso", chaveArmazenar)
-                put("is_admin", if (isAdmin) 1 else 0)
-            }
-            val id = db.insertWithOnConflict("coordenador", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-            if (id > 0) {
-                // Se o coordenador não tiver vínculos em coordenador_igreja, vincula às igrejas disponíveis
-                val cursorCount = db.rawQuery("SELECT COUNT(*) FROM coordenador_igreja WHERE coordenador_id = ?", arrayOf(id.toString()))
-                val count = cursorCount.use { if (it.moveToFirst()) it.getInt(0) else 0 }
-                if (count == 0) {
-                    val cursorIgrejas = db.rawQuery("SELECT id FROM igreja", null)
-                    cursorIgrejas.use { ci ->
-                        while (ci.moveToNext()) {
-                            val igrejaId = ci.getLong(0)
-                            val cvIgreja = ContentValues().apply {
-                                put("coordenador_id", id)
-                                put("igreja_id", igrejaId)
-                            }
-                            db.insertWithOnConflict("coordenador_igreja", null, cvIgreja, SQLiteDatabase.CONFLICT_IGNORE)
-                        }
-                    }
-                }
-            }
-            id > 0
+            writableDatabase.insert("coordenador", null, cv) > 0
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao salvar coordenador", e)
             false
         }
     }
 
-    fun atualizarCoordenadorAcesso(id: Long, nome: String, chaveAcesso: String, isAdmin: Boolean): Boolean {
-        val nomeSanitizado = sanitizeInput(nome, MAX_NOME_LENGTH)
-        if (nomeSanitizado.isEmpty()) return false
-
-        val db = writableDatabase
+    fun atualizarCoordenadorAcesso(id: Long, nome: String, chave: String, isAdmin: Boolean): Boolean {
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            put("chave_acesso", SecurityUtils.hashAccessCode(chave.uppercase()))
+            put("is_admin", if (isAdmin) 1 else 0)
+        }
         return try {
-            val cv = ContentValues().apply {
-                put("nome", nomeSanitizado)
-                val chaveLimpa = sanitizeInput(chaveAcesso, MAX_CHAVE_LENGTH).uppercase()
-                if (chaveLimpa.isNotBlank()) {
-                    val chaveArmazenar = if (SecurityUtils.isHash(chaveLimpa)) chaveLimpa else SecurityUtils.hashAccessCode(chaveLimpa)
-                    put("chave_acesso", chaveArmazenar)
-                }
-                put("is_admin", if (isAdmin) 1 else 0)
-            }
-            val rows = db.update("coordenador", cv, "id = ?", arrayOf(id.toString()))
-            rows > 0
+            writableDatabase.update("coordenador", cv, "id = ?", arrayOf(id.toString())) > 0
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao atualizar coordenador", e)
             false
@@ -700,147 +642,252 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
     }
 
     fun excluirCoordenadorAcesso(id: Long): Boolean {
-        val db = writableDatabase
         return try {
-            val rows = db.delete("coordenador", "id = ?", arrayOf(id.toString()))
-            rows > 0
+            writableDatabase.delete("coordenador", "id = ?", arrayOf(id.toString())) > 0
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao excluir coordenador", e)
             false
         }
     }
 
-    fun listarPostosDaIgreja(igrejaId: Long, apenasFuturas: Boolean = false): List<DiaComPostos> {
+    fun listarCoordenadores(): List<Coordenador> {
+        val list = mutableListOf<Coordenador>()
         val db = readableDatabase
-        val formatoPeriodo = DateTimeFormatter.ofPattern("MMMM 'de' yyyy", Locale("pt", "BR"))
-        var periodoReferencia = LocalDate.now().format(formatoPeriodo).replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(Locale("pt", "BR")) else it.toString()
-        }
-        val cursorPeriodo = db.rawQuery(
+        val cursor = db.rawQuery(
             """
-            SELECT id, referencia FROM periodo_escala
-            WHERE igreja_id = ?
-            ORDER BY importado_em DESC
-            LIMIT 1
+            SELECT c.id, c.nome, c.chave_acesso, c.is_admin
+            FROM coordenador c
+            ORDER BY c.nome
             """.trimIndent(),
-            arrayOf(igrejaId.toString())
+            null
         )
-        var periodoId: Long = -1
-        cursorPeriodo.use { cp ->
-            if (cp.moveToFirst()) {
-                periodoId = cp.getLong(0)
-                periodoReferencia = cp.getString(1)
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val nome = c.getString(1)
+                val chaveAcesso = c.getString(2) ?: ""
+                val isAdmin = c.getInt(3) == 1
+                val igrejas = listarIgrejasDoCoordenador(id)
+                list.add(Coordenador(id, nome, chaveAcesso, igrejas, isAdmin))
             }
         }
+        return list
+    }
 
-        if (periodoId == -1L) return emptyList()
+    private fun listarIgrejasDoCoordenador(coordenadorId: Long): List<Igreja> {
+        val list = mutableListOf<Igreja>()
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT i.id, i.nome, i.titulo_escala, i.coordenadores
+            FROM igreja i
+            JOIN coordenador_igreja ci ON ci.igreja_id = i.id
+            WHERE ci.coordenador_id = ?
+            ORDER BY i.nome
+            """.trimIndent(),
+            arrayOf(coordenadorId.toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    Igreja(
+                        id = c.getLong(0),
+                        nome = c.getString(1),
+                        tituloEscala = if (c.isNull(2)) null else c.getString(2),
+                        coordenadores = if (c.isNull(3)) null else c.getString(3)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun criarCoordenador(nome: String, chaveAcesso: String, isAdmin: Boolean = false): Long {
+        val hashed = SecurityUtils.hashAccessCode(chaveAcesso.uppercase())
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            put("chave_acesso", hashed)
+            put("is_admin", if (isAdmin) 1 else 0)
+        }
+        return writableDatabase.insert("coordenador", null, cv)
+    }
+
+    fun atualizarCoordenador(id: Long, nome: String, chaveAcesso: String?, isAdmin: Boolean) {
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            if (chaveAcesso != null && chaveAcesso.isNotBlank()) {
+                put("chave_acesso", SecurityUtils.hashAccessCode(chaveAcesso.uppercase()))
+            }
+            put("is_admin", if (isAdmin) 1 else 0)
+        }
+        writableDatabase.update("coordenador", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun deletarCoordenador(id: Long) {
+        writableDatabase.delete("coordenador", "id = ?", arrayOf(id.toString()))
+    }
+
+    fun vincularCoordenadorIgreja(coordenadorId: Long, igrejaId: Long) {
+        val cv = ContentValues().apply {
+            put("coordenador_id", coordenadorId)
+            put("igreja_id", igrejaId)
+        }
+        writableDatabase.insertWithOnConflict("coordenador_igreja", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun desvincularCoordenadorIgreja(coordenadorId: Long, igrejaId: Long) {
+        writableDatabase.delete("coordenador_igreja", "coordenador_id = ? AND igreja_id = ?", arrayOf(coordenadorId.toString(), igrejaId.toString()))
+    }
+
+    fun criarIgreja(nome: String, tituloEscala: String? = null, coordenadores: String? = null): Long {
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            if (tituloEscala != null) put("titulo_escala", tituloEscala)
+            if (coordenadores != null) put("coordenadores", coordenadores)
+        }
+        return writableDatabase.insert("igreja", null, cv)
+    }
+
+    fun atualizarIgreja(id: Long, nome: String, tituloEscala: String?, coordenadores: String?) {
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            if (tituloEscala != null) put("titulo_escala", tituloEscala) else putNull("titulo_escala")
+            if (coordenadores != null) put("coordenadores", coordenadores) else putNull("coordenadores")
+        }
+        writableDatabase.update("igreja", cv, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun deletarIgreja(id: Long) {
+        writableDatabase.delete("igreja", "id = ?", arrayOf(id.toString()))
+    }
+
+    // --- Postos e Escalações ---
+
+    fun listarPostosDaIgreja(igrejaId: Long, apenasFuturas: Boolean): List<DiaComPostos> {
+        val resultado = mutableMapOf<LocalDate, MutableList<PostoComEscalacoes>>()
+        val db = readableDatabase
+        val hoje = LocalDate.now()
 
         val cursor = db.rawQuery(
             """
-            SELECT escalacao.id, escalacao.data_servico, escalacao.pessoa_nome, posto.funcao
+            SELECT
+                escalacao.id AS escalacao_id,
+                escalacao.data_servico AS data_servico,
+                periodo_escala.referencia AS periodo,
+                posto.funcao AS funcao,
+                posto.horario AS horario,
+                posto.ordem_na_planilha AS ordem,
+                escalacao.pessoa_nome AS pessoa_nome,
+                escalacao.pessoa_user_id AS pessoa_user_id
             FROM escalacao
             JOIN posto ON posto.id = escalacao.posto_id
-            WHERE posto.periodo_escala_id = ?
-            ORDER BY posto.ordem_na_planilha
+            JOIN periodo_escala ON periodo_escala.id = posto.periodo_escala_id
+            WHERE periodo_escala.igreja_id = ?
+            ORDER BY escalacao.data_servico, posto.ordem_na_planilha
             """.trimIndent(),
-            arrayOf(periodoId.toString())
+            arrayOf(igrejaId.toString())
         )
-
-        val hoje = LocalDate.now()
-        val mapaDias = linkedMapOf<String, MutableList<PostoItem>>()
-        val mapaDatasReais = mutableMapOf<String, Pair<String?, LocalDate?>>()
 
         cursor.use { c ->
             while (c.moveToNext()) {
-                val escalacaoId = c.getLong(0)
-                val dataTexto = c.getString(1)
-                val pessoaNome = c.getString(2)
+                val dataServico = c.getString(1)
+                val periodo = c.getString(2)
                 val funcao = c.getString(3)
+                val horario = c.getString(4)
+                val ordem = c.getInt(5)
+                val pessoaNome = c.getString(6)
+                val pessoaUserId = if (c.isNull(7)) null else c.getLong(7)
 
-                if (!mapaDatasReais.containsKey(dataTexto)) {
-                    val localDate = DateUtils.converterDataServico(dataTexto, periodoReferencia)
-                    val dataReal = localDate?.let { DateUtils.formatarISO(it.year, it.monthValue, it.dayOfMonth) }
-                    mapaDatasReais[dataTexto] = Pair(dataReal, localDate)
+                val localDate = DateUtils.converterDataServico(dataServico, periodo)
+                if (localDate == null) continue
+                if (apenasFuturas && localDate.isBefore(hoje)) continue
+
+                val postoNome = if (horario.isNotBlank()) "$funcao $horario" else funcao
+                val escalacao = EscalacaoComPessoa(
+                    escalacaoId = c.getLong(0),
+                    funcao = postoNome,
+                    pessoaNome = pessoaNome,
+                    pessoaUserId = pessoaUserId
+                )
+
+                resultado.getOrPut(localDate) { mutableListOf() }.also { lista ->
+                    var posto = lista.find { it.funcao == postoNome }
+                    if (posto == null) {
+                        posto = PostoComEscalacoes(funcao = postoNome, ordem = ordem, escalacoes = mutableListOf())
+                        lista.add(posto)
+                    }
+                    posto.escalacoes.add(escalacao)
                 }
-
-                val (_, localDate) = mapaDatasReais[dataTexto] ?: Pair(null, null)
-                if (apenasFuturas && localDate != null && localDate.isBefore(hoje)) {
-                    continue
-                }
-
-                val list = mapaDias.getOrPut(dataTexto) { mutableListOf() }
-                list.add(PostoItem(escalacaoId, funcao, pessoaNome))
             }
         }
 
-        val resultado = mapaDias.map { (dataTexto, postos) ->
-            val (dataReal, localDate) = mapaDatasReais[dataTexto] ?: Pair(null, null)
-            val diaId = postos.firstOrNull()?.escalacaoId ?: 0L
+        return resultado.toList().sortedBy { it.first }.map { (data, postos) ->
             DiaComPostos(
-                id = diaId,
-                dataServico = dataTexto,
-                dataReal = dataReal,
-                localDate = localDate,
-                postos = postos
+                dataServico = formatarDataServicoNativo(data.toString()),
+                dataReal = DateUtils.formatarISO(data.year, data.monthValue, data.dayOfMonth),
+                localDate = data,
+                postos = postos.sortedBy { it.ordem }.map { posto ->
+                    PostoItem(
+                        escalacaoId = posto.escalacoes.firstOrNull()?.escalacaoId ?: 0L,
+                        funcao = posto.funcao,
+                        pessoaNome = posto.escalacoes.firstOrNull()?.pessoaNome ?: "",
+                        horario = ""
+                    )
+                }
             )
-        }.toMutableList()
-
-        resultado.sortWith(compareBy({ it.localDate == null }, { it.localDate }))
-        return resultado
+        }
     }
 
     fun atualizarEscalacao(escalacaoId: Long, novoNome: String, coordenadorId: Long): Boolean {
-        if (coordenadorId <= 0) {
-            Log.w(TAG, "Tentativa de atualizar escalação sem coordenador autenticado")
-            return false
+        val cv = ContentValues().apply {
+            put("pessoa_nome", novoNome.trim())
+            put("pessoa_user_id", coordenadorId)
         }
-        val sanitizado = sanitizeInput(novoNome, MAX_NOME_LENGTH)
-        if (sanitizado.isEmpty()) return false
-
-        val db = writableDatabase
-
-        // Validação de segurança: autorização baseada em vínculo com a igreja daquela escalação
-        // JOIN escalacao -> posto -> periodo_escala -> igreja -> coordenador_igreja
-        val checkPermissaoQuery = """
-            SELECT 1
-            FROM escalacao e
-            JOIN posto p ON p.id = e.posto_id
-            JOIN periodo_escala pe ON pe.id = p.periodo_escala_id
-            JOIN igreja i ON i.id = pe.igreja_id
-            LEFT JOIN coordenador_igreja ci ON ci.igreja_id = i.id AND ci.coordenador_id = ?
-            JOIN coordenador c ON c.id = ?
-            WHERE e.id = ? AND (ci.coordenador_id IS NOT NULL OR c.is_admin = 1)
-            LIMIT 1
-        """.trimIndent()
-
-        val temPermissao = try {
-            val cursor = db.rawQuery(
-                checkPermissaoQuery,
-                arrayOf(coordenadorId.toString(), coordenadorId.toString(), escalacaoId.toString())
-            )
-            cursor.use { c -> c.moveToFirst() }
+        return try {
+            writableDatabase.update("escalacao", cv, "id = ?", arrayOf(escalacaoId.toString())) > 0
         } catch (e: Exception) {
-            Log.e(TAG, "Erro ao validar permissões de atualização para escalação $escalacaoId e coordenador $coordenadorId", e)
+            Log.e(TAG, "Erro ao atualizar escalação", e)
             false
         }
-
-        if (!temPermissao) {
-            Log.e(TAG, "Acesso negado: coordenador $coordenadorId não possui vínculo com a igreja da escalação $escalacaoId")
-            return false
-        }
-
-        val cv = ContentValues().apply {
-            put("pessoa_nome", sanitizado)
-        }
-        val rows = db.update("escalacao", cv, "id = ?", arrayOf(escalacaoId.toString()))
-        return rows > 0
     }
+
+    fun verificarOutrasEscalacoesNaData(
+        nome: String,
+        dataServico: LocalDate,
+        igrejaId: Long,
+        escalacaoIdAtual: Long? = null
+    ): List<String> {
+        val dataStr = DateUtils.formatarISO(dataServico.year, dataServico.monthValue, dataServico.dayOfMonth)
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT DISTINCT posto.funcao
+            FROM escalacao
+            JOIN posto ON posto.id = escalacao.posto_id
+            JOIN periodo_escala ON periodo_escala.id = posto.periodo_escala_id
+            WHERE escalacao.pessoa_nome = ? COLLATE NOCASE
+              AND escalacao.data_servico = ?
+              AND periodo_escala.igreja_id = ?
+              ${if (escalacaoIdAtual != null) "AND escalacao.id != $escalacaoIdAtual" else ""}
+            """.trimIndent(),
+            arrayOf(nome.trim(), dataStr, igrejaId.toString())
+        )
+        val funcoes = mutableListOf<String>()
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                funcoes.add(c.getString(0))
+            }
+        }
+        return funcoes
+    }
+
+    // --- Importação e Sync ---
 
     fun listarPeriodos(): List<String> {
         val list = mutableListOf<String>()
         val db = readableDatabase
         val cursor = db.rawQuery(
-            "SELECT DISTINCT referencia FROM periodo_escala ORDER BY importado_em DESC",
+            "SELECT DISTINCT referencia FROM periodo_escala ORDER BY referencia DESC",
             null
         )
         cursor.use { c ->
@@ -851,287 +898,165 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         return list
     }
 
-    /**
-     * Consulta a tabela escalacao (via JOIN com posto -> periodo_escala -> igreja) e retorna
-     * os nomes dos OUTROS postos/funções em que a mesma pessoa (comparação normalizada, sem acento
-     * e case-insensitive, reaproveitando SearchUtils.normalizarTexto) já está escalada na mesma data
-     * e mesma igreja, excluindo o próprio registro sendo editado (escalacaoIdAtual).
-     */
-    fun verificarOutrasEscalacoesNaData(
-        nome: String,
-        dataServico: LocalDate,
-        igrejaId: Long,
-        escalacaoIdAtual: Long? = null
-    ): List<String> {
-        val normAlvo = SearchUtils.normalizarTexto(nome)
-        if (normAlvo.isBlank() || igrejaId <= 0) return emptyList()
-
-        val db = readableDatabase
-        val funcoes = mutableListOf<String>()
-
-        val query = """
-            SELECT
-                e.id,
-                p.funcao,
-                e.data_servico,
-                pe.referencia,
-                e.pessoa_nome
-            FROM escalacao e
-            JOIN posto p ON p.id = e.posto_id
-            JOIN periodo_escala pe ON pe.id = p.periodo_escala_id
-            WHERE pe.igreja_id = ?
-        """.trimIndent()
-
-        try {
-            val cursor = db.rawQuery(query, arrayOf(igrejaId.toString()))
-            cursor.use { c ->
-                while (c.moveToNext()) {
-                    val escalacaoId = c.getLong(0)
-                    if (escalacaoIdAtual != null && escalacaoId == escalacaoIdAtual) {
-                        continue
-                    }
-
-                    val pessoaNome = c.getString(4) ?: ""
-                    val normPessoa = SearchUtils.normalizarTexto(pessoaNome)
-                    if (normPessoa == normAlvo) {
-                        val dataTexto = c.getString(2) ?: ""
-                        val periodoRef = c.getString(3) ?: ""
-                        val rowDate = DateUtils.converterDataServico(dataTexto, periodoRef)
-
-                        val matchesDate = if (rowDate != null) {
-                            rowDate == dataServico
-                        } else {
-                            val diaAlvoStr = dataServico.dayOfMonth.toString()
-                            val diaAlvoZero = diaAlvoStr.padStart(2, '0')
-                            Regex("""\b(0?$diaAlvoStr|$diaAlvoZero)\b""").containsMatchIn(dataTexto)
-                        }
-
-                        if (matchesDate) {
-                            val funcao = c.getString(1) ?: ""
-                            val funcaoNormalizada = DateUtils.normalizarFuncao(funcao)
-                            if (funcaoNormalizada.isNotBlank()) {
-                                funcoes.add(funcaoNormalizada)
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao verificar outras escalações para $nome na data $dataServico", e)
-        }
-
-        return funcoes.distinct()
-    }
-
     fun importarEscalaCompleta(resultado: ParsedEscala): ImportResult {
-        val periodoSanitizado = sanitizeInput(resultado.periodo, MAX_PERIODO_LENGTH)
-        if (periodoSanitizado.isEmpty()) {
-            return ImportResult.Error("Período da escala inválido ou não informado.")
-        }
-
         val db = writableDatabase
+        var inseridos = 0
+        var atualizados = 0
+        var substituidos = 0
+
         db.beginTransaction()
         try {
-            var totalEscalacoes = 0
-            var totalIgrejas = 0
-            var totalPostos = 0
-            val avisosConflitos = mutableListOf<String>()
+            for (igreja in resultado.igrejas) {
+                val igrejaId = obterOuCriarIgreja(db, igreja.nome)
+                atualizarIgrejaSeNecessario(db, igrejaId, igreja)
 
-            for (igrejaParsed in resultado.igrejas) {
-                val nomeIgreja = sanitizeInput(igrejaParsed.nome, MAX_IGREJA_LENGTH)
-                if (nomeIgreja.isEmpty()) continue
+                for (posto in igreja.postos) {
+                    val periodoRef = resultado.periodo
+                    val periodoId = obterOuCriarPeriodo(db, igrejaId, periodoRef)
+                    val postoId = obterOuCriarPosto(db, periodoId, posto.funcao, posto.horario)
 
-                // 1. Obter ou criar igreja
-                var igrejaId: Long = -1
-
-                // Avaliação relacional: primeiro tenta correspondência exata para evitar falsos positivos
-                // (ex: "São José" casando incorretamente com "São José do Rio").
-                val cursorExato = db.rawQuery(
-                    "SELECT id FROM igreja WHERE nome = ? COLLATE NOCASE",
-                    arrayOf(nomeIgreja)
-                )
-                cursorExato.use { ce ->
-                    if (ce.moveToFirst()) {
-                        igrejaId = ce.getLong(0)
-                    }
-                }
-
-                // Fallback seguro: se não encontrar correspondência exata, busca por LIKE com escape de %, _ e \
-                if (igrejaId == -1L) {
-                    val padraoEscapado = "%${escapeSqliteLike(nomeIgreja)}%"
-                    val cursorLike = db.rawQuery(
-                        "SELECT id FROM igreja WHERE nome LIKE ? ESCAPE '\\' COLLATE NOCASE",
-                        arrayOf(padraoEscapado)
-                    )
-                    cursorLike.use { cl ->
-                        if (cl.moveToFirst()) {
-                            igrejaId = cl.getLong(0)
-                        }
-                    }
-                }
-
-                if (igrejaId != -1L) {
-                    val cvUpdate = ContentValues().apply {
-                        igrejaParsed.titulo?.let { put("titulo_escala", sanitizeInput(it, 150)) }
-                        igrejaParsed.coordenadores?.let { put("coordenadores", sanitizeInput(it, 150)) }
-                    }
-                    if (cvUpdate.size() > 0) {
-                        db.update("igreja", cvUpdate, "id = ?", arrayOf(igrejaId.toString()))
-                    }
-                } else {
-                    val cvIgreja = ContentValues().apply {
-                        put("nome", nomeIgreja)
-                        put("titulo_escala", sanitizeInput(igrejaParsed.titulo, 150))
-                        put("coordenadores", sanitizeInput(igrejaParsed.coordenadores, 150))
-                    }
-                    igrejaId = db.insert("igreja", null, cvIgreja)
-                }
-
-                if (igrejaId <= 0) continue
-                totalIgrejas++
-
-                // 2. Obter ou criar periodo_escala
-                var periodoId: Long = -1
-                val cursorPeriodo = db.rawQuery(
-                    "SELECT id FROM periodo_escala WHERE igreja_id = ? AND referencia = ?",
-                    arrayOf(igrejaId.toString(), periodoSanitizado)
-                )
-                cursorPeriodo.use { cp ->
-                    if (cp.moveToFirst()) {
-                        periodoId = cp.getLong(0)
-                        // Limpa postos anteriores deste período para re-importação limpa
-                        db.delete("posto", "periodo_escala_id = ?", arrayOf(periodoId.toString()))
-                    }
-                }
-
-                val nowIso = java.time.LocalDateTime.now().toString()
-                if (periodoId == -1L) {
-                    val cvPeriodo = ContentValues().apply {
-                        put("igreja_id", igrejaId)
-                        put("referencia", periodoSanitizado)
-                        put("arquivo_origem", sanitizeInput(resultado.arquivoOrigem, 120))
-                        put("importado_em", nowIso)
-                    }
-                    periodoId = db.insert("periodo_escala", null, cvPeriodo)
-                } else {
-                    val cvPeriodo = ContentValues().apply {
-                        put("arquivo_origem", sanitizeInput(resultado.arquivoOrigem, 120))
-                        put("importado_em", nowIso)
-                    }
-                    db.update("periodo_escala", cvPeriodo, "id = ?", arrayOf(periodoId.toString()))
-                }
-
-                // 3. Inserir postos e escalações
-                var ordem = 1
-                val mapaEscalasIgreja = mutableMapOf<Pair<String, String>, MutableList<String>>()
-
-                for (postoParsed in igrejaParsed.postos) {
-                    val funcaoSanitizada = sanitizeInput(DateUtils.normalizarFuncao(postoParsed.funcao), MAX_FUNCAO_LENGTH)
-                    if (funcaoSanitizada.isEmpty()) continue
-
-                    val cvPosto = ContentValues().apply {
-                        put("periodo_escala_id", periodoId)
-                        put("funcao", funcaoSanitizada)
-                        put("ordem_na_planilha", ordem++)
-                    }
-                    val postoId = db.insert("posto", null, cvPosto)
-                    if (postoId <= 0) continue
-                    totalPostos++
-
-                    for (esc in postoParsed.escalacoes) {
-                        val pessoa = sanitizeInput(esc.pessoa, MAX_NOME_LENGTH)
-                        val dataServico = sanitizeInput(esc.data, MAX_DATA_LENGTH)
-                        if (pessoa.isEmpty() || dataServico.isEmpty()) continue
-
-                        // Checagem de escala duplicada no mesmo dia e mesma igreja
-                        val normPessoa = SearchUtils.normalizarTexto(pessoa)
-                        val normData = SearchUtils.normalizarTexto(dataServico)
-                        if (normPessoa.isNotBlank() && normData.isNotBlank()) {
-                            val key = Pair(normPessoa, normData)
-                            val funcoesJaEscaladas = mapaEscalasIgreja.getOrPut(key) { mutableListOf() }
-                            if (funcoesJaEscaladas.isNotEmpty() && !funcoesJaEscaladas.contains(funcaoSanitizada)) {
-                                val aviso = "$pessoa já está escalado(a) em ${funcoesJaEscaladas.joinToString(", ")} neste mesmo dia ($dataServico - $nomeIgreja)"
-                                Log.w(TAG, "Aviso de escala duplicada na importação: $aviso")
-                                avisosConflitos.add(aviso)
-                            }
-                            if (!funcoesJaEscaladas.contains(funcaoSanitizada)) {
-                                funcoesJaEscaladas.add(funcaoSanitizada)
+                    for (esc in posto.escalacoes) {
+                        val dataServico = formatarDataServicoNativo(esc.data)
+                        val cursor = db.rawQuery(
+                            "SELECT id, pessoa_nome FROM escalacao WHERE posto_id = ? AND data_servico = ? LIMIT 1",
+                            arrayOf(postoId.toString(), dataServico)
+                        )
+                        var escalacaoId: Long? = null
+                        var pessoaExistente: String? = null
+                        cursor.use { c ->
+                            if (c.moveToNext()) {
+                                escalacaoId = c.getLong(0)
+                                pessoaExistente = c.getString(1)
                             }
                         }
 
-                        val cvEsc = ContentValues().apply {
-                            put("posto_id", postoId)
-                            put("data_servico", dataServico)
-                            put("pessoa_nome", pessoa)
+                        if (escalacaoId == null) {
+                            val cv = ContentValues().apply {
+                                put("posto_id", postoId)
+                                put("data_servico", dataServico)
+                                put("pessoa_nome", esc.pessoa.trim())
+                                putNull("pessoa_user_id")
+                                put("arquivo_origem", resultado.arquivoOrigem)
+                                put("importado_em", agoraISO())
+                            }
+                            db.insertOrThrow("escalacao", null, cv)
+                            inseridos++
+                        } else {
+                            val mesmoNome = pessoaExistente?.trim().equals(esc.pessoa.trim(), ignoreCase = true) == true
+                            val cv = ContentValues().apply {
+                                put("pessoa_nome", esc.pessoa.trim())
+                                putNull("pessoa_user_id")
+                            }
+                            db.update("escalacao", cv, "id = ?", arrayOf(escalacaoId.toString()))
+                            if (mesmoNome) atualizados++ else substituidos++
                         }
-                        db.insertWithOnConflict("escalacao", null, cvEsc, SQLiteDatabase.CONFLICT_REPLACE)
-                        totalEscalacoes++
                     }
                 }
             }
-
             db.setTransactionSuccessful()
             return ImportResult.Success(
-                periodo = periodoSanitizado,
-                totalIgrejas = totalIgrejas,
-                totalEscalacoes = totalEscalacoes,
-                totalPostos = totalPostos,
-                avisosConflito = avisosConflitos.distinct()
+                periodo = resultado.periodo,
+                totalIgrejas = resultado.igrejas.size,
+                totalEscalacoes = inseridos + atualizados + substituidos,
+                totalPostos = resultado.igrejas.sumOf { it.postos.size },
+                avisosConflito = emptyList()
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Erro interno ao importar escala no SQLite", e)
-            return ImportResult.Error("Não foi possível importar o arquivo. Verifique o formato e tente novamente.")
+            return ImportResult.Error("Erro na importação: ${e.message}")
         } finally {
             db.endTransaction()
         }
     }
 
-    /**
-     * Retorna a versão de sincronização do período armazenada no SQLite local.
-     */
+    private fun obterOuCriarIgreja(db: SQLiteDatabase, nome: String): Long {
+        val cursor = db.rawQuery("SELECT id FROM igreja WHERE nome = ? COLLATE NOCASE LIMIT 1", arrayOf(nome))
+        cursor.use { c ->
+            if (c.moveToNext()) return c.getLong(0)
+        }
+        val cv = ContentValues().apply {
+            put("nome", nome)
+            put("titulo_escala", "Escala $nome")
+            put("criado_em", agoraISO())
+        }
+        return db.insertOrThrow("igreja", null, cv)
+    }
+
+    private fun atualizarIgrejaSeNecessario(db: SQLiteDatabase, igrejaId: Long, parsed: ParsedIgreja) {
+        val cv = ContentValues()
+        var temMudanca = false
+        if (parsed.titulo != null) { cv.put("titulo_escala", parsed.titulo); temMudanca = true }
+        if (parsed.coordenadores != null) { cv.put("coordenadores", parsed.coordenadores); temMudanca = true }
+        if (temMudanca) db.update("igreja", cv, "id = ?", arrayOf(igrejaId.toString()))
+    }
+
+    private fun obterOuCriarPeriodo(db: SQLiteDatabase, igrejaId: Long, referencia: String): Long {
+        val cursor = db.rawQuery(
+            "SELECT id FROM periodo_escala WHERE igreja_id = ? AND referencia = ? COLLATE NOCASE LIMIT 1",
+            arrayOf(igrejaId.toString(), referencia)
+        )
+        cursor.use { c ->
+            if (c.moveToNext()) return c.getLong(0)
+        }
+        val cv = ContentValues().apply {
+            put("igreja_id", igrejaId)
+            put("referencia", referencia)
+            put("arquivo_origem", "importacao_foto")
+            put("importado_em", agoraISO())
+        }
+        return db.insertOrThrow("periodo_escala", null, cv)
+    }
+
+    private fun obterOuCriarPosto(db: SQLiteDatabase, periodoId: Long, funcao: String, horario: String): Long {
+        val cursor = db.rawQuery(
+            "SELECT id FROM posto WHERE periodo_escala_id = ? AND funcao = ? COLLATE NOCASE AND (horario = ? OR horario IS NULL OR horario = '') LIMIT 1",
+            arrayOf(periodoId.toString(), funcao, horario)
+        )
+        cursor.use { c ->
+            if (c.moveToNext()) return c.getLong(0)
+        }
+        val cursorLegado = db.rawQuery(
+            "SELECT id FROM posto WHERE periodo_escala_id = ? AND funcao = ? COLLATE NOCASE LIMIT 1",
+            arrayOf(periodoId.toString(), funcao)
+        )
+        cursorLegado.use { c ->
+            if (c.moveToNext()) {
+                val postoId = c.getLong(0)
+                if (horario.isNotBlank()) {
+                    val cv = ContentValues().apply { put("horario", horario) }
+                    db.update("posto", cv, "id = ?", arrayOf(postoId.toString()))
+                }
+                return postoId
+            }
+        }
+        val cursorOrdem = db.rawQuery(
+            "SELECT COALESCE(MAX(ordem_na_planilha), 0) FROM posto WHERE periodo_escala_id = ?",
+            arrayOf(periodoId.toString())
+        )
+        val proximaOrdem = cursorOrdem.use { c ->
+            if (c.moveToNext()) c.getInt(0) + 1 else 1
+        }
+        val cv = ContentValues().apply {
+            put("periodo_escala_id", periodoId)
+            put("funcao", funcao)
+            put("horario", horario)
+            put("ordem_na_planilha", proximaOrdem)
+        }
+        return db.insertOrThrow("posto", null, cv)
+    }
+
     fun obterVersaoLocalPeriodo(igrejaId: Long, referencia: String): Long {
         val db = readableDatabase
-        val refLimpa = sanitizeInput(referencia, MAX_PERIODO_LENGTH)
-        return try {
-            val cursor = db.rawQuery(
-                "SELECT COALESCE(versao_sync, 0) FROM periodo_escala WHERE igreja_id = ? AND referencia = ?",
-                arrayOf(igrejaId.toString(), refLimpa)
-            )
-            cursor.use { c ->
-                if (c.moveToFirst()) c.getLong(0) else 0L
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao obter versão local do período $referencia para igreja $igrejaId", e)
-            0L
+        val cursor = db.rawQuery(
+            "SELECT versao_sync FROM periodo_escala WHERE igreja_id = ? AND referencia = ? COLLATE NOCASE LIMIT 1",
+            arrayOf(igrejaId.toString(), referencia)
+        )
+        return cursor.use { c ->
+            if (c.moveToNext()) c.getLong(0) else 0L
         }
     }
 
-    /**
-     * Atualiza a versão de sincronização do período no SQLite local.
-     */
-    fun atualizarVersaoSyncPeriodo(igrejaId: Long, referencia: String, versao: Long): Boolean {
-        val db = writableDatabase
-        val refLimpa = sanitizeInput(referencia, MAX_PERIODO_LENGTH)
-        return try {
-            val cv = ContentValues().apply {
-                put("versao_sync", versao)
-            }
-            val rows = db.update(
-                "periodo_escala",
-                cv,
-                "igreja_id = ? AND referencia = ?",
-                arrayOf(igrejaId.toString(), refLimpa)
-            )
-            rows > 0
-        } catch (e: Exception) {
-            Log.e(TAG, "Erro ao atualizar versão sync do período $referencia", e)
-            false
-        }
-    }
+    // --- Sync methods for FirebaseSyncManager ---
 
-    /**
-     * Extrai os dados completos de um período no SQLite local estruturados para publicação no Firestore.
-     */
     fun obterPeriodoParaPublicacao(
         igrejaId: Long,
         referencia: String,
@@ -1139,110 +1064,283 @@ class DatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, D
         publicadoPorUid: String
     ): PeriodoSync? {
         val db = readableDatabase
-        val refLimpa = sanitizeInput(referencia, MAX_PERIODO_LENGTH)
-
-        // 1. Consulta dados da igreja
-        var igrejaNome = ""
-        var tituloEscala: String? = null
-        var coordenadoresIgreja: String? = null
+        val cursorPeriodo = db.rawQuery(
+            "SELECT id FROM periodo_escala WHERE igreja_id = ? AND referencia = ? COLLATE NOCASE LIMIT 1",
+            arrayOf(igrejaId.toString(), referencia)
+        )
+        val periodoId = cursorPeriodo.use { c ->
+            if (c.moveToNext()) c.getLong(0) else return@use null
+        }
 
         val cursorIgreja = db.rawQuery(
-            "SELECT nome, titulo_escala, coordenadores FROM igreja WHERE id = ?",
+            "SELECT nome FROM igreja WHERE id = ? LIMIT 1",
             arrayOf(igrejaId.toString())
         )
-        cursorIgreja.use { c ->
-            if (c.moveToFirst()) {
-                igrejaNome = c.getString(0) ?: ""
-                tituloEscala = if (c.isNull(1)) null else c.getString(1)
-                coordenadoresIgreja = if (c.isNull(2)) null else c.getString(2)
-            } else {
-                return null
-            }
+        val igrejaNome = cursorIgreja.use { c ->
+            if (c.moveToNext()) c.getString(0) else ""
         }
 
-        // 2. Consulta dados do periodo_escala
-        var periodoId: Long = -1
-        var arquivoOrigem: String? = null
-
-        val cursorPeriodo = db.rawQuery(
-            "SELECT id, arquivo_origem FROM periodo_escala WHERE igreja_id = ? AND referencia = ?",
-            arrayOf(igrejaId.toString(), refLimpa)
-        )
-        cursorPeriodo.use { cp ->
-            if (cp.moveToFirst()) {
-                periodoId = cp.getLong(0)
-                arquivoOrigem = if (cp.isNull(1)) null else cp.getString(1)
-            } else {
-                return null
-            }
-        }
-
-        // 3. Consulta postos e escalações
         val cursorPostos = db.rawQuery(
-            "SELECT id, funcao, ordem_na_planilha FROM posto WHERE periodo_escala_id = ? ORDER BY ordem_na_planilha ASC",
+            """
+            SELECT id, funcao, horario, ordem_na_planilha
+            FROM posto
+            WHERE periodo_escala_id = ?
+            ORDER BY ordem_na_planilha
+            """.trimIndent(),
             arrayOf(periodoId.toString())
         )
 
-        val listaPostosSync = mutableListOf<PostoSync>()
+        val postos = mutableListOf<PostoSync>()
+        cursorPostos.use { c ->
+            while (c.moveToNext()) {
+                val postoId = c.getLong(0)
+                val funcao = c.getString(1)
+                val horario = if (c.isNull(2)) "" else c.getString(2)
+                val ordem = c.getInt(3)
 
-        cursorPostos.use { cp ->
-            while (cp.moveToNext()) {
-                val postoId = cp.getLong(0)
-                val funcao = cp.getString(1) ?: ""
-                val ordem = cp.getInt(2)
-
-                val cursorEscalacoes = db.rawQuery(
-                    "SELECT data_servico, pessoa_nome FROM escalacao WHERE posto_id = ? ORDER BY id ASC",
+                val cursorEsc = db.rawQuery(
+                    "SELECT data_servico, pessoa_nome FROM escalacao WHERE posto_id = ? ORDER BY data_servico",
                     arrayOf(postoId.toString())
                 )
-                val listaEscalacoesSync = mutableListOf<EscalacaoSync>()
-                cursorEscalacoes.use { ce ->
-                    while (ce.moveToNext()) {
-                        val dataServico = ce.getString(0) ?: ""
-                        val pessoaNome = ce.getString(1) ?: ""
-                        listaEscalacoesSync.add(EscalacaoSync(data = dataServico, pessoa = pessoaNome))
+                val escalacoes = mutableListOf<EscalacaoSync>()
+                cursorEsc.use { ec ->
+                    while (ec.moveToNext()) {
+                        escalacoes.add(EscalacaoSync(
+                            data = ec.getString(0),
+                            pessoa = ec.getString(1)
+                        ))
                     }
                 }
 
-                listaPostosSync.add(
-                    PostoSync(
-                        funcao = funcao,
-                        ordem = ordem,
-                        escalacoes = listaEscalacoesSync
-                    )
-                )
+                postos.add(PostoSync(
+                    funcao = funcao,
+                    horario = horario,
+                    ordem = ordem,
+                    escalacoes = escalacoes
+                ))
             }
         }
 
-        val mesAno = PeriodoSync.formatarMesAno(refLimpa)
+        if (postos.isEmpty()) return null
+
+        val mesAno = PeriodoSync.formatarMesAno(referencia)
         val docId = PeriodoSync.gerarDocumentId(igrejaId, mesAno)
 
         return PeriodoSync(
             id = docId,
             igrejaId = igrejaId,
             igrejaNome = igrejaNome,
-            referencia = refLimpa,
+            referencia = referencia,
             mesAno = mesAno,
-            titulo = tituloEscala,
-            coordenadores = coordenadoresIgreja,
-            arquivoOrigem = arquivoOrigem,
+            titulo = null,
+            coordenadores = null,
+            arquivoOrigem = null,
             versao = novoTimestampVersao,
             publicadoPorUid = publicadoPorUid,
-            publicadoEm = null, // @ServerTimestamp gerado pelo Firestore
-            postos = listaPostosSync
+            postos = postos
         )
     }
 
-    /**
-     * Grava um período baixado do Firestore no SQLite local, garantindo consistência atômica
-     * e atualizando o campo 'versao_sync'.
-     */
-    fun gravarPeriodoSincronizado(periodo: PeriodoSync): ImportResult {
-        val parsed = periodo.toParsedEscala()
-        val resultado = importarEscalaCompleta(parsed)
-        if (resultado is ImportResult.Success) {
-            atualizarVersaoSyncPeriodo(periodo.igrejaId, periodo.referencia, periodo.versao)
+    fun atualizarVersaoSyncPeriodo(igrejaId: Long, referencia: String, timestampVersao: Long) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("versao_sync", timestampVersao)
         }
-        return resultado
+        db.update("periodo_escala", cv, "igreja_id = ? AND referencia = ?", arrayOf(igrejaId.toString(), referencia))
+    }
+
+    fun gravarPeriodoSincronizado(periodoRemoto: PeriodoSync): ImportResult {
+        val db = writableDatabase
+        var inseridos = 0
+        var atualizados = 0
+        var substituidos = 0
+
+        db.beginTransaction()
+        try {
+            val igrejaId = obterOuCriarIgreja(db, periodoRemoto.igrejaNome)
+
+            val periodoId = obterOuCriarPeriodo(db, igrejaId, periodoRemoto.referencia)
+            val cvPeriodo = ContentValues().apply { put("versao_sync", periodoRemoto.versao) }
+            db.update("periodo_escala", cvPeriodo, "id = ?", arrayOf(periodoId.toString()))
+
+            for (posto in periodoRemoto.postos) {
+                val postoId = obterOuCriarPosto(db, periodoId, posto.funcao, posto.horario)
+
+                for (esc in posto.escalacoes) {
+                    val dataServico = formatarDataServicoNativo(esc.data)
+                    val cursor = db.rawQuery(
+                        "SELECT id, pessoa_nome FROM escalacao WHERE posto_id = ? AND data_servico = ? LIMIT 1",
+                        arrayOf(postoId.toString(), dataServico)
+                    )
+                    var escalacaoId: Long? = null
+                    var pessoaExistente: String? = null
+                    cursor.use { c ->
+                        if (c.moveToNext()) {
+                            escalacaoId = c.getLong(0)
+                            pessoaExistente = c.getString(1)
+                        }
+                    }
+
+                    if (escalacaoId == null) {
+                        val cv = ContentValues().apply {
+                            put("posto_id", postoId)
+                            put("data_servico", dataServico)
+                            put("pessoa_nome", esc.pessoa.trim())
+                            putNull("pessoa_user_id")
+                            put("arquivo_origem", "firestore_sync")
+                            put("importado_em", agoraISO())
+                        }
+                        db.insertOrThrow("escalacao", null, cv)
+                        inseridos++
+                    } else {
+                        val mesmoNome = pessoaExistente?.trim().equals(esc.pessoa.trim(), ignoreCase = true) == true
+                        val cv = ContentValues().apply {
+                            put("pessoa_nome", esc.pessoa.trim())
+                            putNull("pessoa_user_id")
+                        }
+                        db.update("escalacao", cv, "id = ?", arrayOf(escalacaoId.toString()))
+                        if (mesmoNome) atualizados++ else substituidos++
+                    }
+                }
+            }
+
+            db.setTransactionSuccessful()
+            return ImportResult.Success(
+                periodo = periodoRemoto.referencia,
+                totalIgrejas = 1,
+                totalEscalacoes = inseridos + atualizados + substituidos,
+                totalPostos = periodoRemoto.postos.size,
+                avisosConflito = emptyList()
+            )
+        } catch (e: Exception) {
+            return ImportResult.Error("Erro ao gravar período sincronizado: ${e.message}")
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // --- Horários de Missa ---
+
+    private fun criarTabelaHorarioMissa(db: SQLiteDatabase) {
+        try {
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS horario_missa (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    igreja_id INTEGER NOT NULL,
+                    dia_semana INTEGER NOT NULL,
+                    horario TEXT NOT NULL,
+                    FOREIGN KEY(igreja_id) REFERENCES igreja(id) ON DELETE CASCADE
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_horario_missa_igreja_dia ON horario_missa(igreja_id, dia_semana)")
+            Log.d(TAG, "Tabela horario_missa criada/verificada com sucesso.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao criar tabela horario_missa", e)
+        }
+    }
+
+    fun listarHorariosMissaPorIgreja(igrejaId: Long): Map<Int, List<String>> {
+        val result = mutableMapOf<Int, MutableList<String>>()
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT dia_semana, horario FROM horario_missa WHERE igreja_id = ? ORDER BY dia_semana, horario",
+            arrayOf(igrejaId.toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val diaSemana = c.getInt(0)
+                val horario = c.getString(1)
+                result.getOrPut(diaSemana) { mutableListOf() }.add(horario)
+            }
+        }
+        return result.mapValues { it.value.toList() }
+    }
+
+    fun listarHorariosMissa(igrejaId: Long, diaSemana: Int): List<String> {
+        val list = mutableListOf<String>()
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT horario FROM horario_missa WHERE igreja_id = ? AND dia_semana = ? ORDER BY horario",
+            arrayOf(igrejaId.toString(), diaSemana.toString())
+        )
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(c.getString(0))
+            }
+        }
+        return list
+    }
+
+    fun salvarHorarioMissa(igrejaId: Long, diaSemana: Int, horario: String): Boolean {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("igreja_id", igrejaId)
+            put("dia_semana", diaSemana)
+            put("horario", horario)
+        }
+        return try {
+            db.insertWithOnConflict("horario_missa", null, cv, SQLiteDatabase.CONFLICT_REPLACE) >= 0
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao salvar horário de missa", e)
+            false
+        }
+    }
+
+    fun removerHorarioMissa(igrejaId: Long, diaSemana: Int, horario: String): Boolean {
+        return try {
+            writableDatabase.delete("horario_missa", "igreja_id = ? AND dia_semana = ? AND horario = ?", arrayOf(igrejaId.toString(), diaSemana.toString(), horario)) > 0
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao remover horário de missa", e)
+            false
+        }
+    }
+
+    fun limparHorariosMissaIgreja(igrejaId: Long): Boolean {
+        return try {
+            writableDatabase.delete("horario_missa", "igreja_id = ?", arrayOf(igrejaId.toString())) > 0
+        } catch (e: Exception) {
+            Log.e(TAG, "Erro ao limpar horários de missa", e)
+            false
+        }
+    }
+
+    fun inserirHorariosPadraoExemplo(igrejaId: Long): Boolean {
+        // Mantido para uso manual pela UI (botão "Inserir padrões de exemplo")
+        val padroes = mapOf(
+            2 to "07:00",
+            3 to "07:00",
+            4 to "07:00",
+            5 to "07:00",
+            6 to "07:00",
+            7 to "08:00",
+            1 to "08:00"
+        )
+        val db = writableDatabase
+        var ok = true
+        padroes.forEach { (dia, horario) ->
+            val cv = ContentValues().apply {
+                put("igreja_id", igrejaId)
+                put("dia_semana", dia)
+                put("horario", horario)
+            }
+            if (db.insertWithOnConflict("horario_missa", null, cv, SQLiteDatabase.CONFLICT_IGNORE) < 0) {
+                ok = false
+            }
+        }
+        return ok
     }
 }
+
+// --- Local helper data classes for listarPostosDaIgreja ---
+data class PostoComEscalacoes(
+    val funcao: String,
+    val ordem: Int,
+    val escalacoes: MutableList<EscalacaoComPessoa> = mutableListOf()
+)
+
+data class EscalacaoComPessoa(
+    val escalacaoId: Long,
+    val funcao: String,
+    val pessoaNome: String,
+    val pessoaUserId: Long?
+)

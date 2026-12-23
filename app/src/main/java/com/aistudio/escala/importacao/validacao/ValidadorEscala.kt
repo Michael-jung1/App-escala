@@ -56,8 +56,9 @@ class ValidadorEscala(
         val contagemPessoaMesmoHorario = mutableMapOf<String, Int>()
         for (l in linhas) {
             val nomeNormalizado = CadastroRepository.normalizar(l.nome)
-            if (nomeNormalizado.isNotBlank() && l.data.isNotBlank() && l.horario.isNotBlank()) {
-                val chavePessoa = "${l.data.trim()}|${l.horario.trim()}|$nomeNormalizado"
+            val horarioLimpo = l.horario?.trim()
+            if (nomeNormalizado.isNotBlank() && l.data.isNotBlank() && horarioLimpo != null && horarioLimpo.isNotBlank()) {
+                val chavePessoa = "${l.data.trim()}|$horarioLimpo|$nomeNormalizado"
                 contagemPessoaMesmoHorario[chavePessoa] = (contagemPessoaMesmoHorario[chavePessoa] ?: 0) + 1
             }
         }
@@ -110,8 +111,9 @@ class ValidadorEscala(
 
             // Regra 8: Mesma pessoa em múltiplas funções no mesmo horário (AVISO)
             val nomeNorm = CadastroRepository.normalizar(linha.nome)
-            if (nomeNorm.isNotBlank() && linha.data.isNotBlank() && linha.horario.isNotBlank()) {
-                val chavePessoa = "${linha.data.trim()}|${linha.horario.trim()}|$nomeNorm"
+            val horarioLimpo = linha.horario?.trim()
+            if (nomeNorm.isNotBlank() && linha.data.isNotBlank() && horarioLimpo != null && horarioLimpo.isNotBlank()) {
+                val chavePessoa = "${linha.data.trim()}|$horarioLimpo|$nomeNorm"
                 if ((contagemPessoaMesmoHorario[chavePessoa] ?: 0) > 1) {
                     problemas.add(
                         ProblemaValidacao(
@@ -189,16 +191,16 @@ class ValidadorEscala(
     }
 
     private fun validarHorario(
-        horarioStr: String,
+        horarioStr: String?,
         problemas: MutableList<ProblemaValidacao>
     ) {
-        val limpo = horarioStr.trim()
-        if (limpo.isBlank()) {
+        val limpo = horarioStr?.trim()
+        if (limpo == null || limpo.isBlank()) {
             problemas.add(
                 ProblemaValidacao(
-                    severidade = Severidade.ERRO,
+                    severidade = Severidade.AVISO,
                     campo = CampoLinha.HORARIO,
-                    mensagem = "Horário não informado (deve ser no formato HH:mm)."
+                    mensagem = "Horário não informado. Será preenchido com o horário padrão da igreja ou pode ser definido na revisão."
                 )
             )
             return
@@ -260,6 +262,7 @@ class ValidadorEscala(
     }
 
     private fun gerarChaveDuplicata(linha: LinhaEscala): String {
-        return "${linha.data.trim()}|${linha.horario.trim()}|${linha.igreja.trim().lowercase()}|${linha.funcao.trim().lowercase()}"
+        val horario = linha.horario?.trim() ?: ""
+        return "${linha.data.trim()}|$horario|${linha.igreja.trim().lowercase()}|${linha.funcao.trim().lowercase()}"
     }
 }

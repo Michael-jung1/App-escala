@@ -1,0 +1,19 @@
+# Funcionalidades concluídas — Escala Litúrgica
+
+> Inventário por área (1–2 linhas cada). Ler (ou usar rg) para saber se algo já existe antes de criar. Detalhes de sessão: `docs/historico.md`. Todas com build e testes passando na data indicada.
+
+- **Banco de dados**: schema v2 (igreja, periodo_escala, posto, escalacao, coordenador, coordenador_igreja), índices, `is_admin`, `versao_sync`; v4 com `horario_missa`. SQLCipher com migração transparente texto-puro → criptografado na 1ª execução; asset `escala.db` pré-carregado. SQLCipher 4.6.1 (2026-11-04).
+- **Segurança**: `SecurityUtils` (PBKDF2 210k iterações, `verifyAccessCode` com migração de plaintext/SHA-256 no login, `generateSecureAccessCode` sem 0/O/1/I, `sanitizeInput`, `escapeSqliteLike`), `EncryptedSharedPreferences`, `allowBackup=false`.
+- **Rate limiting**: `CoordenadorLockoutManager` — 5 falhas → bloqueio de 30 s, persistido, sobrevive a reinício do processo.
+- **Painel do coordenador**: login, primeiro acesso, dashboard, gestão de acessos admin, sync cloud (Firestore, publicar/baixar períodos por igreja).
+- **Importação — foto/IA** (Etapa A): ML Kit Document Scanner → `ImageResizer` → `ExtratorEscala` + `FirebaseAiLogicGeminiClient` (retry 2 s/4 s em 503) → validação → revisão → MERGE atômico.
+- **Importação — Excel/CSV** (Etapa 1B, 2026-10-24): 3 layouts (matriz mensal, matriz curta, lista de cartaz), `ResolvedorDatas`, células especiais, 20+ funções canônicas + Levenshtein, postos repetidos, importação parcial com preview, `ComplementoMetadadosScreen`.
+- **Importação — OCR local** (Etapa 2, 2026-10-26): `OcrLocal`, `ReconstrutorDeGrade`, PDF até 10 páginas, `celulasIncertas` → confiança MEDIA/BAIXA.
+- **Importação — UI**: Excel como opção principal (2026-11-01; 4 botões no Coordenador); galeria no `ImportacaoRevisaoScreen` (2026-11-03); crash do Excel corrigido com CSV nativo (2026-11-02).
+- **Validação**: `ValidadorEscala` com 9 regras puras (5 bloqueantes + 4 avisos); horário vazio = aviso.
+- **Horários de missa padrão** (2026-11-02/03): tabela `horario_missa`, `HorarioMissaRepository` (SQLite + Mock), preenchimento automático no pipeline, dropdown na revisão, UI completa de gerenciamento no `CoordenadorScreen` (HH:mm, validação, add/edit/excluir).
+- **i18n** (2026-10-27): ~200+ strings em `strings.xml`, todas as telas em `stringResource()`.
+- **Telemetria** (2026-10-27): Firebase Analytics + Crashlytics + App Check, `AnalyticsEvents`, `CrashlyticsHelper`.
+- **Testes**: 5 suítes unitárias (ValidadorEscala, ExtratorEscalaRetry, MapeadorExtracaoJson, CsvInOut, SecurityAndValidation) + instrumentação (`CoordenadorLoginTest`, `ImportacaoCompletaTest`).
+- **Refatoração** `EscalaDoDiaScreen` (2026-11-02): `ChurchAccordion` removeu ~150 linhas duplicadas.
+- **Build e limpeza**: SSL do build resolvido (2026-10-22), TODO obsoleto removido, `CLAUDE.md` local, mocks movidos para `test/` (`MockScheduleRepository` em `main/`).
