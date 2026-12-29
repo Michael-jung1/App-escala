@@ -1,0 +1,220 @@
+-- =====================================================================
+-- Escala Litúrgica — Endurecimento de RLS (Etapa de segurança)
+--
+-- Migração idempotente: reafirma o isolamento por igreja específica.
+-- Não altera migrations anteriores (001, 002).
+-- =====================================================================
+
+begin;
+
+-- ---------------------------------------------------------------------
+-- 1. Reafirma RLS em todas as tabelas de negócio
+-- ---------------------------------------------------------------------
+
+alter table public.paroquias enable row level security;
+alter table public.igrejas enable row level security;
+alter table public.coordenadores enable row level security;
+alter table public.coordenador_igreja enable row level security;
+alter table public.pessoas enable row level security;
+alter table public.periodos enable row level security;
+alter table public.funcoes enable row level security;
+alter table public.postos enable row level security;
+alter table public.escalacoes enable row level security;
+alter table public.tentativas_acesso enable row level security;
+alter table public.membro_paroquia enable row level security;
+
+-- ---------------------------------------------------------------------
+-- 2. Função de vínculo: coordenador autenticado está ligado à igreja?
+--    (recria idempotente, sem alterar a versão do 002)
+-- ---------------------------------------------------------------------
+
+create or replace function public.eh_coordenador_da_igreja(p_igreja_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_count integer;
+begin
+    select count(*)
+    into v_count
+    from public.coordenador_igreja ci
+    join public.coordenadores c on c.id = ci.coordenador_id
+    where ci.igreja_id = p_igreja_id
+      and c.auth_user_id = auth.uid();
+
+    return v_count > 0;
+end;
+$$;
+
+revoke all on function public.eh_coordenador_da_igreja(uuid) from public, anon;
+grant execute on function public.eh_coordenador_da_igreja(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 3. Coordenador_igreja: leitura apenas dos próprios vínculos
+-- ---------------------------------------------------------------------
+
+drop policy if exists coordenador_igreja_own_links on public.coordenador_igreja;
+create policy "coordenador_igreja_own_links"
+    on public.coordenador_igreja for select
+    to authenticated
+    using (
+        coordenador_id in (
+            select c.id from public.coordenadores c
+            where c.auth_user_id = auth.uid()
+        )
+    );
+
+-- ---------------------------------------------------------------------
+-- 4. Igrejas: select/update apenas se vinculado à igreja específica.
+--    Nenhuma política pública (anon) de leitura direta.
+-- ---------------------------------------------------------------------
+
+drop policy if exists coordinator_managed_igrejas_select on public.igrejas;
+drop policy if exists coordinator_managed_igrejas_update on public.igrejas;
+
+create policy "coordinator_managed_igrejas_select"
+    on public.igrejas for select
+    to authenticated
+    using (public.eh_coordenador_da_igreja(id));
+
+create policy "coordinator_managed_igrejas_update"
+    on public.igrejas for update
+    to authenticated
+    using (public.eh_coordenador_da_igreja(id))
+    with check (public.eh_coordenador_da_igreja(id));
+
+-- ---------------------------------------------------------------------
+-- 5. Pessoas / Períodos / Funções: todas as operações só na igreja vinculada
+-- ---------------------------------------------------------------------
+
+drop policy if exists coordinator_managed_pessoas on public.pessoas;
+create policy "coordinator_managed_pessoas"
+    on public.pessoas for all
+    to authenticated
+    using (public.eh_coordenador_da_igreja(igreja_id))
+    with check (public.eh_coordenador_da_igreja(igreja_id));
+
+drop policy if exists coordinator_managed_periodos on public.periodos;
+create policy "coordinator_managed_periodos"
+    on public.periodos for all
+    to authenticated
+    using (public.eh_coordenador_da_igreja(igreja_id))
+    with check (public.eh_coordenador_da_igreja(igreja_id));
+
+drop policy if exists coordinator_managed_funcoes on public.funcoes;
+create policy "coordinator_managed_funcoes"
+    on public.funcoes for all
+    to authenticated
+    using (public.eh_coordenador_da_igreja(igreja_id))
+    with check (public.eh_coordenador_da_igreja(igreja_id));
+
+-- ---------------------------------------------------------------------
+-- 6. Postos: função e período devem ser da MESMA igreja, e o coordenador
+--    deve estar vinculado a essa igreja (USING + WITH CHECK).
+-- ---------------------------------------------------------------------
+
+drop policy if exists coordinator_managed_postos on public.postos;
+create policy "coordinator_managed_postos"
+    on public.postos for all
+    to authenticated
+    using (
+        exists (
+            select 1
+            from public.funcoes f
+            join public.periodos pe on pe.id = postos.periodo_id
+            where f.id = postos.funcao_id
+              and f.igreja_id = pe.igreja_id
+              and public.eh_coordenador_da_igreja(f.igreja_id)
+        )
+    )
+    with check (
+        exists (
+            select 1
+            from public.funcoes f
+            join public.periodos pe on pe.id = postos.periodo_id
+            where f.id = postos.funcao_id
+              and f.igreja_id = pe.igreja_id
+              and public.eh_coordenador_da_igreja(f.igreja_id)
+        )
+    );
+
+-- ---------------------------------------------------------------------
+-- 7. Escalações: posto, função, período e pessoa devem ser da MESMA igreja,
+--    e o coordenador deve estar vinculado a essa igreja (USING + WITH CHECK).
+-- ---------------------------------------------------------------------
+
+drop policy if exists coordinator_managed_escalacoes on public.escalacoes;
+create policy "coordinator_managed_escalacoes"
+    on public.escalacoes for all
+    to authenticated
+    using (
+        exists (
+            select 1
+            from public.postos p
+            join public.funcoes f on f.id = p.funcao_id
+            join public.periodos pe on pe.id = p.periodo_id
+            join public.pessoas pe2 on pe2.id = escalacoes.pessoa_id
+            where p.id = escalacoes.posto_id
+              and f.igreja_id = pe.igreja_id
+              and pe.igreja_id = pe2.igreja_id
+              and public.eh_coordenador_da_igreja(f.igreja_id)
+        )
+    )
+    with check (
+        exists (
+            select 1
+            from public.postos p
+            join public.funcoes f on f.id = p.funcao_id
+            join public.periodos pe on pe.id = p.periodo_id
+            join public.pessoas pe2 on pe2.id = escalacoes.pessoa_id
+            where p.id = escalacoes.posto_id
+              and f.igreja_id = pe.igreja_id
+              and pe.igreja_id = pe2.igreja_id
+              and public.eh_coordenador_da_igreja(f.igreja_id)
+        )
+    );
+
+-- ---------------------------------------------------------------------
+-- 8. Coordenadores: leitura apenas do próprio registro
+-- ---------------------------------------------------------------------
+
+drop policy if exists coordenadores_own_read on public.coordenadores;
+create policy "coordenadores_own_read"
+    on public.coordenadores for select
+    to authenticated
+    using (auth.uid() = auth_user_id);
+
+-- ---------------------------------------------------------------------
+-- 9. Privilégios: revoga tudo de anon/public; authenticated recebe apenas
+--    o mínimo necessário (RLS filtra o resto).
+-- ---------------------------------------------------------------------
+
+revoke all on all tables in schema public from public, anon;
+
+revoke all on public.paroquias from authenticated;
+revoke all on public.igrejas from authenticated;
+revoke all on public.coordenadores from authenticated;
+revoke all on public.coordenador_igreja from authenticated;
+revoke all on public.pessoas from authenticated;
+revoke all on public.periodos from authenticated;
+revoke all on public.funcoes from authenticated;
+revoke all on public.postos from authenticated;
+revoke all on public.escalacoes from authenticated;
+revoke all on public.tentativas_acesso from authenticated;
+revoke all on public.membro_paroquia from authenticated;
+
+grant select on public.paroquias to authenticated;
+grant select on public.igrejas to authenticated;
+grant update (nome, ativa) on public.igrejas to authenticated;
+grant select on public.coordenadores to authenticated;
+grant select on public.coordenador_igreja to authenticated;
+grant select, insert, update, delete on public.pessoas to authenticated;
+grant select, insert, update, delete on public.periodos to authenticated;
+grant select, insert, update, delete on public.funcoes to authenticated;
+grant select, insert, update, delete on public.postos to authenticated;
+grant select, insert, update, delete on public.escalacoes to authenticated;
+grant select on public.membro_paroquia to authenticated;
+
+commit;

@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
-import SessionGate from '../components/session-gate'
+import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Calendario() {
   const [items, setItems] = useState([])
@@ -29,7 +29,7 @@ export default function Calendario() {
   }
 
   return (
-    <SessionGate>
+    <ParoquiaGate>
       <main style={estiloCentralizado}>
         <h1>Calendário da Escala</h1>
         <table style={estiloTabela}>

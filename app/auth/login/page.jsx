@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import Link from 'next/link'
@@ -11,6 +11,22 @@ export default function Login() {
   const [senha, setSenha] = useState('')
   const [loading, setLoading] = useState(false)
   const [erro, setErro] = useState('')
+  const [ready, setReady] = useState(false)
+
+  // Se o coordenador já estiver autenticado, não mostra o formulário de login:
+  // redireciona direto para o painel do coordenador.
+  useEffect(() => {
+    let montado = true
+    async function checarSessao() {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (montado) {
+        setReady(true)
+        if (user) router.push('/coordenador')
+      }
+    }
+    checarSessao()
+    return () => { montado = false }
+  }, [router])
 
   async function entrar(e) {
     e.preventDefault()
@@ -29,6 +45,8 @@ export default function Login() {
     await supabase.auth.signOut()
     router.push('/')
   }
+
+  if (!ready) return null
 
   return (
     <main style={estiloCentralizado}>

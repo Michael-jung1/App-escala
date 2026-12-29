@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 
 import { useState } from 'react'
 import { supabase } from '@/lib/supabase'
-import SessionGate from '../components/session-gate'
+import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Escala() {
   const [escala, setEscala] = useState([])
@@ -41,7 +41,7 @@ export default function Escala() {
   }
 
   return (
-    <SessionGate>
+    <ParoquiaGate>
       {erro ? <p style={estiloErro}>{erro}</p>
         : escala.length === 0 ? <p>Sem escalações cadastradas ainda.</p>
           : (
