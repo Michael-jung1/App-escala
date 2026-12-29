@@ -5,12 +5,14 @@ export const dynamic = 'force-dynamic'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { obterSessaoPar, garantirSessaoAnonima } from '@/lib/auth'
+import { formatarDataBR, hojeISO } from '@/lib/datas'
 import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Escala() {
   const [escala, setEscala] = useState([])
   const [erro, setErro] = useState('')
   const [loading, setLoading] = useState(true)
+  const [filtro, setFiltro] = useState('')
 
   useEffect(() => {
     let montado = true
@@ -58,6 +60,24 @@ export default function Escala() {
     return () => { montado = false }
   }, [])
 
+  function normalizar(texto) {
+    return String(texto || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+  }
+
+  function corresponde(item, termo) {
+    if (!termo) return true
+    const t = normalizar(termo)
+    return normalizar(item.nome).includes(t) || normalizar(item.funcao).includes(t)
+  }
+
+  const hoje = hojeISO()
+  const ordenada = [...escala].sort((a, b) => a.data.localeCompare(b.data))
+  const proximaData = ordenada.find((e) => e.data >= hoje)?.data
+  const exibidos = escala.filter((e) => corresponde(e, filtro))
+
   if (loading) return null
 
   return (
@@ -67,13 +87,24 @@ export default function Escala() {
           : (
             <main style={estiloCentralizado}>
               <h1>Minha Escala</h1>
+              <input
+                type="text"
+                placeholder="Buscar por nome ou função"
+                value={filtro}
+                onChange={(ev) => setFiltro(ev.target.value)}
+                style={estiloBusca}
+              />
               <ul style={estiloLista}>
-                {escala.map((e, i) => (
-                  <li key={i} style={estiloItem}>
-                    <strong>{e.nome}</strong> — {e.funcao} — {e.data}
-                    {e.horario && <span style={estiloHorario}> {e.horario}</span>}
-                  </li>
-                ))}
+                {exibidos.map((e, i) => {
+                  const proxima = e.data === proximaData
+                  return (
+                    <li key={i} style={{ ...estiloItem, ...(proxima && estiloProxima) }}>
+                      {proxima && <span style={estiloBadge}>Próxima</span>}
+                      <strong>{e.nome}</strong> — {e.funcao} — {formatarDataBR(e.data)}
+                      {e.horario && <span style={estiloHorario}> {e.horario}</span>}
+                    </li>
+                  )
+                })}
               </ul>
             </main>
           )}
@@ -93,4 +124,10 @@ const estiloItem = {
   background: '#fff',
 }
 const estiloHorario = { fontSize: 14, color: '#6b7280', marginLeft: 8 }
+const estiloBusca = {
+  width: '100%', maxWidth: 500, padding: 10, fontSize: 14, marginBottom: 12,
+  border: '1px solid #e5e5e5', borderRadius: 6,
+}
+const estiloProxima = { background: '#fef3c7', borderLeft: '4px solid #d97706' }
+const estiloBadge = { fontSize: 12, fontWeight: 700, color: '#92400e', marginRight: 8 }
 const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }
