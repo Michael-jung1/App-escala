@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { obterSessaoPar, garantirSessaoAnonima } from '@/lib/auth'
 import { formatarDataBR, hojeISO } from '@/lib/datas'
+import { salvarCacheOffline, lerCacheOffline, formatarSalvoEm } from '@/lib/offline'
 import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Escala() {
@@ -13,6 +14,7 @@ export default function Escala() {
   const [erro, setErro] = useState('')
   const [loading, setLoading] = useState(true)
   const [filtro, setFiltro] = useState('')
+  const [offline, setOffline] = useState(null) // { salvoEm } quando exibindo dados em cache
 
   useEffect(() => {
     let montado = true
@@ -37,6 +39,8 @@ export default function Escala() {
         })
         if (error) throw error
         if (!data?.valido) {
+          // Resposta explícita do banco (sem vínculo / paróquia desativada):
+          // não usa cache offline, mantém comportamento normal.
           setErro(data?.mensagem || 'Erro ao carregar escala.')
           if (montado) setLoading(false)
           return
@@ -49,11 +53,27 @@ export default function Escala() {
             horario: e.horario || '',
             funcao: e.funcao || '',
           })))
+          salvarCacheOffline(sessao.parId, dados)
+          setOffline(null)
           setLoading(false)
         }
       } catch {
-        if (montado) setErro('Erro ao carregar escala.')
-        if (montado) setLoading(false)
+        // Falha de rede / sem internet: tenta exibir dados do cache offline.
+        const cache = lerCacheOffline(sessao.parId)
+        if (montado && cache?.dados) {
+          setEscala(cache.dados.map((e) => ({
+            nome: e.nome,
+            data: e.data,
+            horario: e.horario || '',
+            funcao: e.funcao || '',
+          })))
+          setOffline({ salvoEm: cache.salvoEm })
+          setErro('')
+          setLoading(false)
+        } else if (montado) {
+          setErro('Sem internet e sem escala salva anteriormente.')
+          setLoading(false)
+        }
       }
     }
     carregar()
@@ -83,6 +103,11 @@ export default function Escala() {
   return (
     <ParoquiaGate>
       {erro ? <p style={estiloErro}>{erro}</p>
+        : offline && escala.length > 0 ? (
+          <p style={estiloOffline}>
+            Exibindo dados offline (salvos em {formatarSalvoEm(offline.salvoEm)}).
+          </p>
+        )
         : escala.length === 0 ? <p>Sem escalações cadastradas ainda.</p>
           : (
             <main style={estiloCentralizado}>
@@ -131,3 +156,8 @@ const estiloBusca = {
 const estiloProxima = { background: '#fef3c7', borderLeft: '4px solid #d97706' }
 const estiloBadge = { fontSize: 12, fontWeight: 700, color: '#92400e', marginRight: 8 }
 const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }
+const estiloOffline = {
+  color: '#92400e', fontSize: 13, marginBottom: 12, background: '#fef3c7',
+  padding: 8, borderRadius: 4, border: '1px solid #d97706', width: '100%', maxWidth: 500,
+  textAlign: 'center',
+}

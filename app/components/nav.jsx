@@ -66,8 +66,9 @@ export default function Nav() {
   }, [pathname, router])
 
   async function sair() {
+    const sessaoPar = obterSessaoPar()
     await supabase.auth.signOut()
-    limparSessaoPar()
+    limparSessaoPar(sessaoPar?.parId || null)
     // Limpa cookies de sessão no servidor (SSR) via rota de logout.
     await fetch('/auth/logout', { method: 'POST' })
     router.push('/')

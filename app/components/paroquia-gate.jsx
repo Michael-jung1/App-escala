@@ -43,7 +43,7 @@ export default function ParoquiaGate({ children }) {
           p_id: sessao.parId,
         })
         if (error || !data?.existe) {
-          limparSessaoPar()
+          limparSessaoPar(sessao.parId)
           if (montado) {
             setReady(true)
             router.replace('/?aviso=revalidar')

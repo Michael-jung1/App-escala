@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { obterSessaoPar, garantirSessaoAnonima } from '@/lib/auth'
 import { formatarDataBR } from '@/lib/datas'
+import { salvarCacheOffline, lerCacheOffline, formatarSalvoEm } from '@/lib/offline'
 import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Calendario() {
@@ -13,6 +14,7 @@ export default function Calendario() {
   const [erro, setErro] = useState('')
   const [loading, setLoading] = useState(true)
   const [filtroFuncao, setFiltroFuncao] = useState('')
+  const [offline, setOffline] = useState(null)
 
   useEffect(() => {
     let montado = true
@@ -49,11 +51,26 @@ export default function Calendario() {
             nome: e.pessoa,
             funcao: e.funcao || '',
           })))
+          salvarCacheOffline(sessao.parId, dados)
+          setOffline(null)
           setLoading(false)
         }
       } catch {
-        if (montado) setErro('Erro ao carregar calendário.')
-        if (montado) setLoading(false)
+        const cache = lerCacheOffline(sessao.parId)
+        if (montado && cache?.dados) {
+          setItems(cache.dados.map((e) => ({
+            data: e.data,
+            horario: e.horario || '',
+            nome: e.pessoa,
+            funcao: e.funcao || '',
+          })))
+          setOffline({ salvoEm: cache.salvoEm })
+          setErro('')
+          setLoading(false)
+        } else if (montado) {
+          setErro('Sem internet e sem calendário salvo anteriormente.')
+          setLoading(false)
+        }
       }
     }
     carregar()
@@ -104,7 +121,12 @@ export default function Calendario() {
             ))}
           </select>
         </div>
-        {itensFiltrados.length === 0 && !erro && (
+        {offline && itensFiltrados.length > 0 ? (
+          <p style={estiloOffline}>
+            Exibindo dados offline (salvos em {formatarSalvoEm(offline.salvoEm)}).
+          </p>
+        )
+        : itensFiltrados.length === 0 && !erro && (
           <p>Sem escalações no calendário.</p>
         )}
         {Array.from(grupos.entries()).map(([chave, itensMes]) => (
@@ -159,3 +181,8 @@ const estiloSelect = {
 const estiloSecao = { width: '100%', maxWidth: 600, marginBottom: 24 }
 const estiloMes = { margin: '0 0 8px 0', fontSize: 16, color: '#111827' }
 const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }
+const estiloOffline = {
+  color: '#92400e', fontSize: 13, marginBottom: 12, background: '#fef3c7',
+  padding: 8, borderRadius: 4, border: '1px solid #d97706', width: '100%', maxWidth: 600,
+  textAlign: 'center',
+}
