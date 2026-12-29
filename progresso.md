@@ -4,7 +4,7 @@
 PWA Next.js 14 + Supabase (PostgreSQL + Auth + RLS), hospedado na Vercel (free). App Android (SQLCipher) mantido como referência, não será alterado.
 
 ## Estado atual
-- Itens 1-8 concluídos na branch `backup-notebook-2026` (commits: 5e711614, 9bed5abb, 6348a552, 4a7fecbf, 42bc3ba7 — todos com build verde). Hash do item 8: pendente até o commit de documentação.
+- Itens 1-8 concluídos na branch `backup-notebook-2026` (commits: 5e711614, 9bed5abb, 6348a552, 4a7fecbf, 42bc3ba7, 1a9d8044 — todos com build verde). Hash do item 8: `1a9d8044`.
 - Supabase: schema.sql aplicado (tabelas + RLS); pgcrypto instalado; RPC `validar_codigo_paroquia` aplicado e testado.
 - Políticas RLS apertadas validadas no projeto de teste (migrações 002 → 005; `004_rls_testes.sql` com ROLLBACK); privilégios de anon revogados; arquivos `leitura_publica_escala.sql` e `privilegios_anon.sql` removidos. Migrações pendentes de execução no Supabase de teste para aprovação final do piloto.
 - Arquivo de testes RLS reescrito com harness `test_results` + `registrar_resultado` (40 casos, aprovados no projeto de teste).
