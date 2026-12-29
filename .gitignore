@@ -19,4 +19,9 @@ app/release/
 *.db
 *.xlsx
 *.json
-!app/src/main/assets/escala.db
+.env*.local*
+.env.local.real
+Senha-banco-de-dados-supabase.txt
+avast_root.pem
+.next/
+node_modules/
