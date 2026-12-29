@@ -4,18 +4,12 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { obterSessaoPar } from '@/lib/auth'
+import { obterSessaoPar, limparSessaoPar } from '@/lib/auth'
 
 export default function Nav() {
   const pathname = usePathname()
   const router = useRouter()
-  const [links, setLinks] = useState([
-    { href: '/', label: 'Início' },
-    { href: '/escala', label: 'Minha Escala' },
-    { href: '/calendario', label: 'Calendário' },
-    { href: '/coordenador', label: 'Coordenador' },
-    { href: '/auth/login', label: 'Entrar (coordenador)' },
-  ])
+  const [links, setLinks] = useState([{ href: '/', label: 'Início' }])
 
   useEffect(() => {
     const sessaoPar = obterSessaoPar()
@@ -23,11 +17,10 @@ export default function Nav() {
       ? [
           { href: '/escala', label: 'Minha Escala' },
           { href: '/calendario', label: 'Calendário' },
-          { href: '/coordenador', label: 'Coordenador' },
         ]
       : [{ href: '/', label: 'Início' }]
     setLinks(base)
-  }, [])
+  }, [pathname])
 
   useEffect(() => {
     let montado = true
@@ -35,10 +28,20 @@ export default function Nav() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!montado) return
       setLinks((atual) => {
-        const semAuth = atual.filter((l) => l.label !== 'Sair' && l.label !== 'Entrar (coordenador)')
-        return user
-          ? [...semAuth, { href: '/', label: 'Sair', onClick: sair }]
-          : [...semAuth, { href: '/auth/login', label: 'Entrar (coordenador)' }]
+        const semAuth = atual.filter(
+          (l) =>
+            l.label !== 'Sair' &&
+            l.label !== 'Entrar (coordenador)' &&
+            l.label !== 'Coordenador'
+        )
+        if (user) {
+          return [
+            ...semAuth,
+            { href: '/coordenador', label: 'Coordenador' },
+            { href: '/', label: 'Sair', onClick: sair },
+          ]
+        }
+        return [...semAuth, { href: '/auth/login', label: 'Entrar (coordenador)' }]
       })
     }
     checarAuth()
@@ -47,6 +50,7 @@ export default function Nav() {
 
   async function sair() {
     await supabase.auth.signOut()
+    limparSessaoPar()
     router.push('/')
   }
 
