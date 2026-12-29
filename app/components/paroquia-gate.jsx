@@ -44,7 +44,10 @@ export default function ParoquiaGate({ children }) {
         })
         if (error || !data?.existe) {
           limparSessaoPar()
-          if (montado) { setBloqueado(true); setReady(true) }
+          if (montado) {
+            setReady(true)
+            router.replace('/?aviso=revalidar')
+          }
           return
         }
         if (montado) setReady(true)

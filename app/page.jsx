@@ -5,11 +5,12 @@ export const dynamic = 'force-dynamic'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { salvarSessaoPar } from '@/lib/auth'
+import { salvarSessaoPar, obterSessaoPar, garantirSessaoAnonima } from '@/lib/auth'
 
 export default function Home() {
   const router = useRouter()
   const [codigo, setCodigo] = useState('')
+  const [aviso, setAviso] = useState('')
   const [deviceId, setDeviceId] = useState(null)
   const [loading, setLoading] = useState(false)
   const [erro, setErro] = useState('')
@@ -17,6 +18,13 @@ export default function Home() {
   const [parNome, setParNome] = useState('')
 
   useEffect(() => {
+    const sessao = obterSessaoPar()
+    if (sessao) {
+      router.replace('/escala')
+      return
+    }
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('aviso') === 'revalidar') setAviso('revalidar')
     const id = localStorage.getItem('escala_device_id')
     if (id) setDeviceId(id)
     else {
@@ -24,7 +32,7 @@ export default function Home() {
       localStorage.setItem('escala_device_id', novo)
       setDeviceId(novo)
     }
-  }, [])
+  }, [router])
 
   const validar = async (e) => {
     e.preventDefault()
@@ -33,10 +41,7 @@ export default function Home() {
     setErro('')
     // Login anônimo no Supabase Auth para que o usuário não-coordenador
     // fique como role authenticated (necessário para executar o RPC validar_codigo_paroquia).
-    const { data: sessao } = await supabase.auth.getSession()
-    if (!sessao) {
-      await supabase.auth.signInAnonymously()
-    }
+    await garantirSessaoAnonima()
     const { data, error } = await supabase.rpc('validar_codigo_paroquia', {
       codigo_plano: codigo,
       device_id: deviceId,
@@ -80,6 +85,9 @@ export default function Home() {
         </button>
       </form>
       {erro && <p style={estiloErro}>{erro}</p>}
+      {aviso === 'revalidar' && (
+        <p style={estiloErro}>Sessão da paróquia expirou. Informe o código novamente.</p>
+      )}
     </main>
   )
 }

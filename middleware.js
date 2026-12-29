@@ -2,7 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse } from 'next/server'
 
 export async function middleware(request) {
-  const response = NextResponse.next()
+  let response = NextResponse.next()
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -12,13 +12,15 @@ export async function middleware(request) {
         getAll() {
           return request.cookies.getAll()
         },
-        set(name, value, attributes) {
-          request.cookies.set({ name, value, ...attributes })
-          response.cookies.set({ name, value, ...attributes })
-        },
-        remove(name, attributes) {
-          request.cookies.set({ name, value: '', ...attributes })
-          response.cookies.set({ name, value: '', ...attributes })
+        setAll(cookies, headers) {
+          response = NextResponse.next({ request })
+          cookies.forEach(({ name, value, options }) => {
+            request.cookies.set({ name, value, ...options })
+            response.cookies.set({ name, value, ...options })
+          })
+          Object.entries(headers || {}).forEach(([key, value]) => {
+            response.headers.set(key, value)
+          })
         },
       },
     }

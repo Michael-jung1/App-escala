@@ -36,7 +36,7 @@ export default function Login() {
     setErro('')
     const { error } = await supabase.auth.signInWithPassword({ email, password: senha })
     if (error) {
-      setErro(error.message)
+      setErro(erroLoginPt(error.message))
       setLoading(false)
       return
     }
@@ -46,6 +46,15 @@ export default function Login() {
   async function sair() {
     await supabase.auth.signOut()
     router.push('/')
+  }
+
+  function erroLoginPt(mensagem) {
+    const map = {
+      'Invalid login credentials': 'E-mail ou senha inválidos.',
+      'Email not confirmed': 'E-mail não confirmado. Verifique sua caixa de entrada.',
+      'Too many requests': 'Muitas tentativas. Tente novamente em alguns minutos.',
+    }
+    return map[mensagem] || mensagem || 'Erro ao entrar. Tente novamente.'
   }
 
   if (!ready) return null
