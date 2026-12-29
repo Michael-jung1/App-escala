@@ -2,31 +2,53 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { obterSessaoPar } from '@/lib/auth'
 import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Calendario() {
   const [items, setItems] = useState([])
+  const [erro, setErro] = useState('')
+  const [loading, setLoading] = useState(true)
 
-  async function carregar(parId) {
-    const { data: igrejas } = await supabase
-      .from('igrejas').select('id').eq('par_id', parId)
-    const igrejaIds = igrejas?.map(i => i.id) || []
-    if (igrejaIds.length === 0) { setItems([]); setLoading(false); return }
+  useEffect(() => {
+    let montado = true
+    async function carregar() {
+      const sessao = obterSessaoPar()
+      if (!sessao) {
+        if (montado) { setLoading(false); setErro('Sessão inválida.') }
+        return
+      }
+      try {
+        const { data, error } = await supabase.rpc('obter_calendario_da_paroquia', {
+          p_par_id: sessao.parId,
+        })
+        if (error) throw error
+        if (!data?.valido) {
+          setErro(data?.mensagem || 'Erro ao carregar calendário.')
+          if (montado) setLoading(false)
+          return
+        }
+        const dados = data.dados || []
+        if (montado) {
+          setItems(dados.map((e) => ({
+            data: e.data,
+            nome: e.pessoa,
+            funcao: e.funcao || '',
+          })))
+          setLoading(false)
+        }
+      } catch {
+        if (montado) setErro('Erro ao carregar calendário.')
+        if (montado) setLoading(false)
+      }
+    }
+    carregar()
+    return () => { montado = false }
+  }, [])
 
-    const { data: escalacoes } = await supabase
-      .from('escalacoes')
-      .select('data, nome_reduzido, postos(funcoes(nome))')
-      .in('postos.funcoes.igreja_id', igrejaIds)
-      .order('data', { ascending: true })
-
-    setItems((escalacoes || []).map(e => ({
-      data: e.data,
-      nome: e.nome_reduzido,
-      funcao: e.postos?.funcoes?.nome || '',
-    })))
-  }
+  if (loading) return null
 
   return (
     <ParoquiaGate>
@@ -50,9 +72,10 @@ export default function Calendario() {
             ))}
           </tbody>
         </table>
-        {items.length === 0 && <p>Sem escalações no calendário.</p>}
+        {items.length === 0 && !erro && <p>Sem escalações no calendário.</p>}
+        {erro && <p style={estiloErro}>{erro}</p>}
       </main>
-    </SessionGate>
+    </ParoquiaGate>
   )
 }
 
@@ -65,3 +88,4 @@ const estiloTabela = { borderCollapse: 'collapse', width: '100%', maxWidth: 600 
 const estiloLinhaCabecalho = { background: '#f3f4f6' }
 const estiloLinha = { borderBottom: '1px solid #e5e5e5' }
 const estiloCelula = { padding: 12, textAlign: 'left', fontSize: 14, color: '#1f2937' }
+const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }

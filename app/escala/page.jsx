@@ -2,43 +2,53 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { obterSessaoPar } from '@/lib/auth'
 import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Escala() {
   const [escala, setEscala] = useState([])
   const [erro, setErro] = useState('')
+  const [loading, setLoading] = useState(true)
 
-  async function carregarEscala(parId) {
-    try {
-      const { data: igrejas, error: e1 } = await supabase
-        .from('igrejas').select('id').eq('par_id', parId)
-      if (e1) throw e1
-      const igrejaIds = igrejas?.map(i => i.id) || []
-
-      if (igrejaIds.length === 0) {
-        setEscala([])
-        setLoading(false)
+  useEffect(() => {
+    let montado = true
+    async function carregar() {
+      const sessao = obterSessaoPar()
+      if (!sessao) {
+        if (montado) { setLoading(false); setErro('Sessão inválida.') }
         return
       }
-
-      const { data: escalacoes, error: e2 } = await supabase
-        .from('escalacoes')
-        .select('data, nome_reduzido, postos(funcoes(nome))')
-        .in('postos.funcoes.igreja_id', igrejaIds)
-        .order('data', { ascending: true })
-
-      if (e2) throw e2
-      setEscala((escalacoes || []).map(e => ({
-        nome: e.nome_reduzido,
-        data: e.data,
-        funcao: e.postos?.funcoes?.nome || '',
-      })))
-    } catch {
-      setErro('Erro ao carregar escala.')
+      try {
+        const { data, error } = await supabase.rpc('obter_escala_da_paroquia', {
+          p_par_id: sessao.parId,
+        })
+        if (error) throw error
+        if (!data?.valido) {
+          setErro(data?.mensagem || 'Erro ao carregar escala.')
+          if (montado) setLoading(false)
+          return
+        }
+        const dados = data.dados || []
+        if (montado) {
+          setEscala(dados.map((e) => ({
+            nome: e.nome,
+            data: e.data,
+            funcao: e.funcao || '',
+          })))
+          setLoading(false)
+        }
+      } catch {
+        if (montado) setErro('Erro ao carregar escala.')
+        if (montado) setLoading(false)
+      }
     }
-  }
+    carregar()
+    return () => { montado = false }
+  }, [])
+
+  if (loading) return null
 
   return (
     <ParoquiaGate>
@@ -56,7 +66,7 @@ export default function Escala() {
               </ul>
             </main>
           )}
-    </SessionGate>
+    </ParoquiaGate>
   )
 }
 

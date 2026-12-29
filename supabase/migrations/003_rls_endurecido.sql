@@ -215,39 +215,111 @@ revoke all on function public.par_existe_ativa(uuid) from public, anon;
 grant execute on function public.par_existe_ativa(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
--- 9. Leitura aberta (apenas SELECT) para authenticated nas tabelas de
---    escala pública. A escrita continua restrita por igreja vinculada.
---    Isso permite que membros da paróquia (não-coordenadores) leiam escala
---    e calendário após validar o código da paróquia.
+-- 9. (sem políticas de leitura pública direta nas tabelas de escala)
+--    A leitura de escala/calendário para não-coordenadores é feita
+--    exclusivamente via RPCs SECURITY DEFINER (abaixo), que filtram
+--    por par_id e nunca vazam dados entre paróquias.
 -- ---------------------------------------------------------------------
 
-create policy "igrejas_leitura_publica"
-    on public.igrejas for select
-    to authenticated
-    using (ativa = true);
+-- ---------------------------------------------------------------------
+-- 10. RPCs SECURITY DEFINER para leitura pública de escala/calendário.
+--    Recebem par_id e retornam apenas dados daquela paróquia, filtrando
+--    via igreja. Nunca vazam dados entre paróquias.
+-- ---------------------------------------------------------------------
 
-create policy "periodos_leitura_publica"
-    on public.periodos for select
-    to authenticated
-    using (status = 'publicado');
+-- Retorna escalações da paróquia (períodos publicados apenas).
+create or replace function public.obter_escala_da_paroquia(p_par_id uuid)
+returns json
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_par_existe boolean;
+    v_result json;
+begin
+    select exists(select 1 from public.paroquias where id = p_par_id and ativo = true)
+    into v_par_existe;
 
-create policy "funcoes_leitura_publica"
-    on public.funcoes for select
-    to authenticated
-    using (true);
+    if not v_par_existe then
+        return json_build_object('valido', false, 'mensagem', 'Paróquia inválida.', 'dados', '[]'::json);
+    end if;
 
-create policy "postos_leitura_publica"
-    on public.postos for select
-    to authenticated
-    using (true);
+    select json_build_object(
+        'valido', true,
+        'par_id', p_par_id,
+        'dados', coalesce((
+            select json_agg(json_build_object(
+                'data', e.data,
+                'nome', e.nome_reduzido,
+                'funcao', f.nome,
+                'igreja', ig.nome
+            ) order by e.data)
+            from public.escalacoes e
+            join public.postos p on p.id = e.posto_id
+            join public.funcoes f on f.id = p.funcao_id
+            join public.periodos pe on pe.id = p.periodo_id
+            join public.igrejas ig on ig.id = f.igreja_id
+            where ig.par_id = p_par_id
+              and pe.status = 'publicado'
+        ), '[]'::json)
+    )
+    into v_result;
 
-create policy "escalacoes_leitura_publica"
-    on public.escalacoes for select
-    to authenticated
-    using (true);
+    return v_result;
+end;
+$$;
+
+revoke all on function public.obter_escala_da_paroquia(uuid) from public, anon;
+grant execute on function public.obter_escala_da_paroquia(uuid) to authenticated;
+
+-- Retorna calendário da paróquia (períodos publicados apenas).
+create or replace function public.obter_calendario_da_paroquia(p_par_id uuid)
+returns json
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_par_existe boolean;
+    v_result json;
+begin
+    select exists(select 1 from public.paroquias where id = p_par_id and ativo = true)
+    into v_par_existe;
+
+    if not v_par_existe then
+        return json_build_object('valido', false, 'mensagem', 'Paróquia inválida.', 'dados', '[]'::json);
+    end if;
+
+    select json_build_object(
+        'valido', true,
+        'par_id', p_par_id,
+        'dados', coalesce((
+            select json_agg(json_build_object(
+                'data', e.data,
+                'pessoa', e.nome_reduzido,
+                'funcao', f.nome
+            ) order by e.data)
+            from public.escalacoes e
+            join public.postos p on p.id = e.posto_id
+            join public.funcoes f on f.id = p.funcao_id
+            join public.periodos pe on pe.id = p.periodo_id
+            join public.igrejas ig on ig.id = f.igreja_id
+            where ig.par_id = p_par_id
+              and pe.status = 'publicado'
+        ), '[]'::json)
+    )
+    into v_result;
+
+    return v_result;
+end;
+$$;
+
+revoke all on function public.obter_calendario_da_paroquia(uuid) from public, anon;
+grant execute on function public.obter_calendario_da_paroquia(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
--- 10. Coordenadores: leitura apenas do próprio registro
+-- 11. Coordenadores: leitura apenas do próprio registro
 -- ---------------------------------------------------------------------
 
 drop policy if exists coordenadores_own_read on public.coordenadores;
@@ -257,8 +329,11 @@ create policy "coordenadores_own_read"
     using (auth.uid() = auth_user_id);
 
 -- ---------------------------------------------------------------------
--- 9. Privilégios: revoga tudo de anon/public; authenticated recebe apenas
---    o mínimo necessário (RLS filtra o resto).
+-- 9. Privilégios: revoga tudo de anon/public. Concede SELECT nas tabelas
+--    para authenticated para que o RLS possa ser avaliado (sem SELECT,
+--    o Postgres rejeita antes de verificar RLS). Não há políticas SELECT
+--    permissivas nas tabelas de escala: não-coordenadores não conseguem
+--    ler diretamente, apenas via RPCs SECURITY DEFINER acima.
 -- ---------------------------------------------------------------------
 
 revoke all on all tables in schema public from public, anon;
