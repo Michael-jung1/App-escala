@@ -18,10 +18,14 @@ app/release/
 # Real data files (not for repo)
 *.db
 *.xlsx
-*.json
 .env*.local*
 .env.local.real
 Senha-banco-de-dados-supabase.txt
 avast_root.pem
 .next/
 node_modules/
+
+# Config do app web (versionar: package.json, lock, jsconfig, manifest)
+# Artefatos do PWA gerados pelo next-pwa a cada build (não versionar)
+public/sw.js
+public/workbox-*.js
