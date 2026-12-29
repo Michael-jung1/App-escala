@@ -9,50 +9,72 @@ import { obterSessaoPar, limparSessaoPar } from '@/lib/auth'
 export default function Nav() {
   const pathname = usePathname()
   const router = useRouter()
-  const [links, setLinks] = useState([{ href: '/', label: 'Início' }])
+  const [links, setLinks] = useState([])
+  const [isCoordenador, setIsCoordenador] = useState(false)
+  const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    const sessaoPar = obterSessaoPar()
-    const base = sessaoPar
-      ? [
-          { href: '/escala', label: 'Minha Escala' },
-          { href: '/calendario', label: 'Calendário' },
-        ]
-      : [{ href: '/', label: 'Início' }]
-    setLinks(base)
-  }, [pathname])
+  function montarLinks(sessaoPar, user) {
+    const ehCoord = !!user && !user.is_anonymous
+    setIsCoordenador(ehCoord)
 
-  useEffect(() => {
-    let montado = true
-    async function checarAuth() {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!montado) return
-      setLinks((atual) => {
-        const semAuth = atual.filter(
-          (l) =>
-            l.label !== 'Sair' &&
-            l.label !== 'Entrar (coordenador)' &&
-            l.label !== 'Coordenador'
-        )
-        if (user) {
-          return [
-            ...semAuth,
-            { href: '/coordenador', label: 'Coordenador' },
-            { href: '/', label: 'Sair', onClick: sair },
-          ]
-        }
-        return [...semAuth, { href: '/auth/login', label: 'Entrar (coordenador)' }]
-      })
+    // Sem sessão de paróquia e sem coordenador: apenas o link "Sou coordenador".
+    if (!sessaoPar && !ehCoord) {
+      return [{ href: '/auth/login', label: 'Sou coordenador' }]
     }
-    checarAuth()
-    return () => { montado = false }
-  }, [router])
+
+    const lista = [
+      { href: '/escala', label: 'Minha Escala' },
+      { href: '/calendario', label: 'Calendário' },
+    ]
+
+    // Coordenador: Coordenador primeiro, depois Minha Escala, Calendário e Sair.
+    if (ehCoord) {
+      lista.unshift({ href: '/coordenador', label: 'Coordenador' })
+    }
+
+    return lista
+  }
+
+  useEffect(() => {
+    setLoading(true)
+    let montado = true
+
+    async function carregarLinks() {
+      const sessaoPar = obterSessaoPar()
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!montado) return
+      setLinks(montarLinks(sessaoPar, session?.user))
+      setLoading(false)
+    }
+
+    carregarLinks()
+
+    // Reage a login/logout do coordenador (membros anônimos não veem "Coordenador").
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (!montado) return
+        const sessaoPar = obterSessaoPar()
+        setLinks(montarLinks(sessaoPar, session?.user))
+        setLoading(false)
+      }
+    )
+
+    return () => {
+      montado = false
+      subscription?.unsubscribe()
+    }
+  }, [pathname, router])
 
   async function sair() {
     await supabase.auth.signOut()
     limparSessaoPar()
+    // Limpa cookies de sessão no servidor (SSR) via rota de logout.
+    await fetch('/auth/logout', { method: 'POST' })
     router.push('/')
+    router.refresh()
   }
+
+  if (loading) return null
 
   return (
     <nav style={estiloNav}>
@@ -60,7 +82,6 @@ export default function Nav() {
         <Link
           key={i}
           href={l.href}
-          onClick={l.onClick}
           style={{
             ...estiloLink,
             ...(pathname === l.href
@@ -71,6 +92,11 @@ export default function Nav() {
           {l.label}
         </Link>
       ))}
+      {isCoordenador && (
+        <button onClick={sair} style={estiloBotaoSair}>
+          Sair
+        </button>
+      )}
     </nav>
   )
 }
@@ -78,7 +104,12 @@ export default function Nav() {
 const estiloNav = {
   display: 'flex', gap: 20, padding: 16, borderBottom: '1px solid #e5e5e5',
   fontFamily: 'system-ui, sans-serif', background: '#fff',
+  alignItems: 'center',
 }
 const estiloLink = {
   textDecoration: 'none', fontSize: 14, fontWeight: 500,
+}
+const estiloBotaoSair = {
+  padding: '6px 12px', fontSize: 14, cursor: 'pointer', background: '#f3f4f6',
+  color: '#374151', border: 'none', borderRadius: 6, fontWeight: 500,
 }
