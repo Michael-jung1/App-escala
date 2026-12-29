@@ -21,3 +21,4 @@
 - **2026-11-03 — Horários padrão só para igrejas conhecidas, sem fallback genérico** (São José: Dom 09:00; Perpétuo Socorro: Dom 07:30, Qua 19:30; Sagrado: Sáb 19:00, Dom 19:00). Igreja nova: o coordenador cadastra pela UI.
 - **2026-11-03 — Galeria na revisão aceita várias imagens, mas processa só a primeira** (evita concorrência).
 - **2026-11-04 — SQLCipher migrado para `net.zetetic:sqlcipher-android:4.6.1` + NDK r28** (libs nativas alinhadas a 16 KB, exigência do Android 14+).
+- **2026-12-28 — Auth coordenador com Supabase Auth + RLS (Next.js PWA):** `@supabase/ssr` para `createServerClient`/`createBrowserClient`; `middleware.js` (raiz) auth-gate em `/coordenador`; `CoordenadorGate` exige linha própria em `coordenadores`; login via `signInWithPassword` (chave `password`, não `senha`). Políticas públicas de leitura/escrita removidas (`leitura_publica_escala.sql`, `privilegios_anon.sql`).

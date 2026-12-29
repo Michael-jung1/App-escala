@@ -1,45 +1,33 @@
-# PROGRESSO — Escala Litúrgica (Android, Kotlin + Compose)
+# Progresso - Escala Litúrgica (Next.js + Supabase PWA)
 
-> Atualizado: 2026-11-05 · Última sessão de código: 2026-11-05 (correção de 4 bugs)
-> Este arquivo guarda SÓ o estado vivo (máx. 60 linhas). Todo o resto está em `docs/` e `licoes.md`.
+## Visão geral
+PWA Next.js 14 + Supabase (PostgreSQL + Auth + RLS), hospedado na Vercel (free). App Android (SQLCipher) mantido como referência, não será alterado.
 
-## Estado
-- App funcional, build e testes unitários passando; UI com 4 abas (Minha Escala, Escala do Dia, Importar, Coordenador).
-- Importação por Excel/CSV, PDF e foto (OCR local), com validação, revisão humana e gravação transacional.
-- Banco SQLCipher 4.6.1 (compatível com 16 KB page size no Android 14+).
+## Estado atual
+- Supabase: schema.sql aplicado (tabelas + RLS); pgcrypto instalado; RPC `validar_codigo_paroquia` aplicado e testado.
+- Políticas RLS apertadas aplicadas (migração 002); privilégios de anon revogados; arquivos `leitura_publica_escala.sql` e `privilegios_anon.sql` removidos.
+- Arquivo de testes RLS reescrito com harness `test_results` + `registrar_resultado` (40 casos, aprovados no projeto de teste).
+- Etapa 2 concluída: login/logout do coordenador com `@supabase/ssr` (@supabase/supabase-js ^2.114.0), auth-gate via `middleware.js` em `/coordenador`, `CoordenadorGate` exige linha em `coordenadores`, `Nav` mostra Entrar/Sair. Build ✅.
+- Correção bug login: `signInWithPassword({ email, senha })` → `{ email, password: senha }`; build ✅.
 
 ## Em andamento
-- Nenhum item registrado.
+- Criação do primeiro admin pelo piloto (Authentication > Users, Auto Confirm) e vínculo em `coordenador_igreja`.
 
 ## Pendências
-- Nenhuma tarefa aprovada pendente. Ideias e sugestões em `docs/backlog.md`.
+- Etapa 3 (login anônimo, membro_paroquia gravado pelo RPC, limites por usuário, "Sair" limpa cache PWA, link "Sou coordenador", testes negativos) — plano aprovado, não implementado.
+- Testar bloqueio de tentativas após 30 min no Supabase real.
 
 ## Próximos 3 passos
-- A definir com o usuário.
+1. Piloto criar primeiro admin no painel Supabase e vinculá-lo às igrejas em `coordenador_igreja`.
+2. Implementar Etapa 3 (login anônimo + membro_paroquia via RPC).
+3. Testar contra Supabase real (RLS, login coordenador, membro_paroquia).
 
-## Bloqueios / riscos
-- Nenhum registrado.
-
-## Onde está cada coisa (ler só quando a tarefa tocar o assunto)
-| Arquivo | Conteúdo | Quando ler |
-|---|---|---|
-| `CLAUDE.md` | comandos de build/teste, SSL, estrutura de pastas | já carregado |
-| `docs/arquitetura.md` | stack, camadas, fluxo de importação | ao mudar estrutura ou fluxo |
-| `docs/decisoes.md` | o que foi decidido e por quê (inclui o que NÃO fazer) | antes de mudar algo decidido |
-| `docs/concluido.md` | inventário de funcionalidades prontas | para saber se algo já existe |
-| `licoes.md` | erros resolvidos: causa → solução | antes de mexer em build, SSL, banco, libs nativas |
-| `docs/mapa-codigo.md` | arquivo → classes/funções + linhas (gerado por script) | para localizar código sem varrer |
-| `docs/historico.md` | log por data (só anexar no fim) | só sob pedido; usar `tail` |
-| `docs/backlog.md` | ideias não aprovadas | ao planejar |
+## Decisões e avisos
+- `.env.local` não é commitado (segredo).
+- pgcrypto em schema `extensions` exigiu `extensions.crypt()` no RPC.
+- Limite de tentativas conta por device_id (qualquer código errado soma no mesmo contador).
+- Next.js 14.2.15 (não 16): `middleware.js` na raiz, não proxy.
+- `@supabase/ssr` exige `@supabase/supabase-js` ^2.114.0; atualizado sem `--force`.
 
 ## Histórico
-### 2026-11-05
-- **Bug 1 & 4**: Horários de missa não fornecidos na importação / Horários fixos não cadastrados
-  - `ImportarEscalaScreen.kt`: Passado `SqliteHorarioMissaRepository(context)` no factory do ViewModel
-  - `DatabaseHelper.kt`: Adicionada chamada a `inserirHorariosPadraoExemplo` em `obterOuCriarIgreja` (importação) e `criarIgreja`
-  - Adicionada sobrecarga `inserirHorariosPadraoExemplo(db, igrejaId)` para uso em transação
-- **Bug 2**: Crash ao selecionar foto para importação (OCR)
-  - `OcrLocal.kt`: `carregarBitmapComExif` agora lê stream uma única vez em byte array (evita falha em ContentProviders que não permitem reabrir stream)
-- **Bug 3**: Chave do coordenador mostra hash PBKDF2 na lista de acessos
-  - `CoordenadorScreen.kt:1440`: Trocado `startsWith("pbkdf2:")` por `SecurityUtils.isHash(chaveAcesso.trim())` para detecção robusta
-- Build e testes unitários (28 testes) passando
+- 2026-12-28: Etapa 2 (auth coordenador) implementada; teste RLS reescrito; correção bug chave `senha`→`password` no login; build verde.

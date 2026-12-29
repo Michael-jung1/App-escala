@@ -86,3 +86,14 @@
   - **ValidadorEscalaTest.kt**: Atualizado — vazio = AVISO, não ERRO
   - **Build e testes**: ✅ passando
   - **Iniciado UI gerenciamento em CoordenadorScreen**: Strings adicionadas, seção "Horários de Missa" no dashboard (card com lista por dia da semana, botões editar/excluir por horário, botão "Inserir exemplos"), estado (`showingHorarioMissa`, `horariosMissa`, `isLoadingHorarios`, etc.), funções (`loadHorariosMissa`, `saveHorarioMissa`, `removeHorarioMissa`, `insertDefaultHorarios`, `openAddHorarioDialog`, `openEditHorarioDialog`), LaunchedEffect para carregar ao mudar igreja. **Diálogo add/edit com problema de encoding (acentos no comentário)** — a ser resolvido na próxima sessão.
+
+### 2026-12-27
+- **Novo projeto web aprovado**: Next.js (App Router) PWA + Supabase (PostgreSQL + Auth + RLS), hospedado na Vercel, tudo free. App Android mantido como referência.
+- **Entrega 1 infra-supabase iniciada**: `supabase/schema.sql` (tabelas + RLS, status rascunho/publicado, cadastro pessoas ID fixo, tentativas_acesso), `supabase/rpc/validar_codigo_paroquia.sql` (valida bcrypt, limita tentativas), `lib/supabase.ts`, `package.json`, `docs/STATUS.md`.
+- Pendente: aplicar schema/RPC no Supabase e criar `.env.local` manualmente.
+
+### 2026-12-28
+- **Etapa 2 concluída (Next.js PWA + Supabase Auth)**: login/logout coordenador com `@supabase/ssr`, auth-gate `middleware.js` em `/coordenador`, `CoordenadorGate` exige linha em `coordenadores`, `Nav` Entrar/Sair; políticas públicas removidas; build ✅.
+- **Correção bug login**: `signInWithPassword` agora envia chave `password` (não `senha`); build ✅.
+- **Testes RLS reescritos**: `002_rls_apertado_testes.sql` com harness `test_results`; 40 casos aprovados no projeto de teste.
+- Pendente: primeiro admin criado pelo piloto e vinculado a igrejas em `coordenador_igreja`.

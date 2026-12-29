@@ -17,3 +17,6 @@
 - **Testes**: 5 suítes unitárias (ValidadorEscala, ExtratorEscalaRetry, MapeadorExtracaoJson, CsvInOut, SecurityAndValidation) + instrumentação (`CoordenadorLoginTest`, `ImportacaoCompletaTest`).
 - **Refatoração** `EscalaDoDiaScreen` (2026-11-02): `ChurchAccordion` removeu ~150 linhas duplicadas.
 - **Build e limpeza**: SSL do build resolvido (2026-10-22), TODO obsoleto removido, `CLAUDE.md` local, mocks movidos para `test/` (`MockScheduleRepository` em `main/`).
+- **Auth coordenador (Etapa 2, Next.js + Supabase)**: login/logout com `@supabase/ssr`, auth-gate `middleware.js` em `/coordenador`, `CoordenadorGate` exige linha em `coordenadores`, `Nav` Entrar/Sair; build ✅. (2026-12-28; `lib/supabase.js`, `middleware.js`, `app/components/coordenador-gate.jsx`, `app/auth/login/page.jsx`, `app/auth/logout/route.jsx`, `app/coordenador/page.jsx`, `app/components/nav.jsx`).
+- **Remoção acesso público (Etapa 2)**: deletados `supabase/policies/leitura_publica_escala.sql` e `supabase/policies/privilegios_anon.sql`; `anon` sem privilégios de leitura/escrita nas tabelas de escala. (2026-12-28).
+- **Testes RLS (Etapa 1)**: `supabase/migrations/002_rls_apertado_testes.sql` reescrito com harness `test_results` + `registrar_resultado`; 40 casos aprovados no projeto de teste. (2026-12-28).
