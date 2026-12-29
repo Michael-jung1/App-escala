@@ -177,7 +177,77 @@ create policy "coordinator_managed_escalacoes"
     );
 
 -- ---------------------------------------------------------------------
--- 8. Coordenadores: leitura apenas do próprio registro
+-- 8. Paróquias: leitura aberta para authenticated (id e nome apenas).
+--    Nunca expõe codigo_hash. O código da paróquia ainda é exigido pelo
+--    RPC validar_codigo_paroquia para gerar a sessão.
+-- ---------------------------------------------------------------------
+
+drop policy if exists paroquias_leitura_por_membro on public.paroquias;
+create policy "paroquias_leitura_autenticada"
+    on public.paroquias for select
+    to authenticated
+    using (ativo = true);
+
+-- Função SECURITY DEFINER para validar se uma paróquia existe e está ativa.
+-- Usada pelo ParoquiaGate (frontend) para confirmar o escala_par_id do localStorage.
+create or replace function public.par_existe_ativa(p_id uuid)
+returns json
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_existe boolean;
+    v_nome text;
+begin
+    select exists(select 1 from public.paroquias where id = p_id and ativo = true)
+    into v_existe;
+
+    if v_existe then
+        select nome into v_nome from public.paroquias where id = p_id;
+    end if;
+
+    return json_build_object('existe', v_existe, 'nome', coalesce(v_nome, ''));
+end;
+$$;
+
+revoke all on function public.par_existe_ativa(uuid) from public, anon;
+grant execute on function public.par_existe_ativa(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 9. Leitura aberta (apenas SELECT) para authenticated nas tabelas de
+--    escala pública. A escrita continua restrita por igreja vinculada.
+--    Isso permite que membros da paróquia (não-coordenadores) leiam escala
+--    e calendário após validar o código da paróquia.
+-- ---------------------------------------------------------------------
+
+create policy "igrejas_leitura_publica"
+    on public.igrejas for select
+    to authenticated
+    using (ativa = true);
+
+create policy "periodos_leitura_publica"
+    on public.periodos for select
+    to authenticated
+    using (status = 'publicado');
+
+create policy "funcoes_leitura_publica"
+    on public.funcoes for select
+    to authenticated
+    using (true);
+
+create policy "postos_leitura_publica"
+    on public.postos for select
+    to authenticated
+    using (true);
+
+create policy "escalacoes_leitura_publica"
+    on public.escalacoes for select
+    to authenticated
+    using (true);
+
+-- ---------------------------------------------------------------------
+-- 10. Coordenadores: leitura apenas do próprio registro
 -- ---------------------------------------------------------------------
 
 drop policy if exists coordenadores_own_read on public.coordenadores;

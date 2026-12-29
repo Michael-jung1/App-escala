@@ -31,6 +31,12 @@ export default function Home() {
     if (!deviceId) return
     setLoading(true)
     setErro('')
+    // Login anônimo no Supabase Auth para que o usuário não-coordenador
+    // fique como role authenticated (necessário para executar o RPC validar_codigo_paroquia).
+    const { data: sessao } = await supabase.auth.getSession()
+    if (!sessao) {
+      await supabase.auth.signInAnonymously()
+    }
     const { data, error } = await supabase.rpc('validar_codigo_paroquia', {
       codigo_plano: codigo,
       device_id: deviceId,

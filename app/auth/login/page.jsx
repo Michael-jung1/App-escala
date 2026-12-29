@@ -21,7 +21,9 @@ export default function Login() {
       const { data: { user } } = await supabase.auth.getUser()
       if (montado) {
         setReady(true)
-        if (user) router.push('/coordenador')
+        // Só redireciona coordenadores (não anônimos) para o painel.
+        // Usuários que entram apenas com o código da paróquia (anônimos) veem o formulário.
+        if (user && !user.is_anonymous) router.push('/coordenador')
       }
     }
     checarSessao()
