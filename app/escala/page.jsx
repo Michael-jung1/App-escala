@@ -44,6 +44,7 @@ export default function Escala() {
           setEscala(dados.map((e) => ({
             nome: e.nome,
             data: e.data,
+            horario: e.horario || '',
             funcao: e.funcao || '',
           })))
           setLoading(false)
@@ -70,6 +71,7 @@ export default function Escala() {
                 {escala.map((e, i) => (
                   <li key={i} style={estiloItem}>
                     <strong>{e.nome}</strong> — {e.funcao} — {e.data}
+                    {e.horario && <span style={estiloHorario}> {e.horario}</span>}
                   </li>
                 ))}
               </ul>
@@ -90,4 +92,5 @@ const estiloItem = {
   display: 'flex', justifyContent: 'space-between', alignItems: 'center',
   background: '#fff',
 }
+const estiloHorario = { fontSize: 14, color: '#6b7280', marginLeft: 8 }
 const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }

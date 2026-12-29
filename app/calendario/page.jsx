@@ -43,6 +43,7 @@ export default function Calendario() {
         if (montado) {
           setItems(dados.map((e) => ({
             data: e.data,
+            horario: e.horario || '',
             nome: e.pessoa,
             funcao: e.funcao || '',
           })))
@@ -67,6 +68,7 @@ export default function Calendario() {
           <thead>
             <tr style={estiloLinhaCabecalho}>
               <th style={estiloCelula}>Data</th>
+              <th style={estiloCelula}>Horário</th>
               <th style={estiloCelula}>Pessoa</th>
               <th style={estiloCelula}>Função</th>
             </tr>
@@ -75,6 +77,7 @@ export default function Calendario() {
             {items.map((e, i) => (
               <tr key={i} style={estiloLinha}>
                 <td style={estiloCelula}>{e.data}</td>
+                <td style={estiloCelula}>{e.horario || '—'}</td>
                 <td style={estiloCelula}>{e.nome}</td>
                 <td style={estiloCelula}>{e.funcao}</td>
               </tr>

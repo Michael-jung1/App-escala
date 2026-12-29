@@ -67,35 +67,17 @@ function CoordenadorConteudo() {
   }
 
   async function publicar(id) {
+    if (!window.confirm('Deseja mesmo publicar este período? Isso substituirá a escala já publicada.')) {
+      return
+    }
     try {
       setErro('')
-      const igrejaIds = await buscarIgrejasVinculadas()
-      if (igrejaIds.length === 0) {
-        setErro('Você não está vinculado a nenhuma igreja.')
-        return
-      }
-
-      // Valida se o período pertence a uma igreja vinculada ao coordenador logado
-      const { data: periodo, error: e0 } = await supabase
-        .from('periodos')
-        .select('id, igreja_id')
-        .eq('id', id)
-        .in('igreja_id', igrejaIds)
-        .maybeSingle()
-      if (e0 || !periodo) {
-        setErro('Você não tem permissão para publicar este período.')
-        return
-      }
-
-      const { data, error, count } = await supabase
-        .from('periodos')
-        .update({ status: 'publicado', publicado_em: new Date().toISOString() })
-        .eq('id', id)
-        .eq('igreja_id', periodo.igreja_id) // trave adicional: só publica se o igreja_id bater
-        .select()
+      const { data, error } = await supabase.rpc('publicar_periodo', {
+        p_periodo_id: id,
+      })
       if (error) throw error
-      if (!data || data.length === 0) {
-        setErro('Nenhum período foi publicado (verifique se o período existe).')
+      if (!data?.valido) {
+        setErro(data?.mensagem || 'Não foi possível publicar o período.')
         return
       }
       await carregar()
