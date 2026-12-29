@@ -310,13 +310,11 @@ grant select on public.membro_paroquia to authenticated;
 -- ---------------------------------------------------------------------
 -- 13. RPCs
 --     validar_codigo_paroquia: executável por authenticated (chamada do cliente logado).
---     registrar_falha_codigo: revogada de todos (corpo vazio, não expõe ao cliente).
+--     (registrar_falha_codigo não existe; não há linha de revogação para ela.)
 -- ---------------------------------------------------------------------
 
 revoke all on function public.validar_codigo_paroquia(text, text) from public, anon;
 grant execute on function public.validar_codigo_paroquia(text, text) to authenticated;
-
-revoke all on function public.registrar_falha_codigo(text, text) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 14. Reafirmação: RLS ativado em todas as tabelas
