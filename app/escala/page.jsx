@@ -4,7 +4,7 @@ export const dynamic = 'force-dynamic'
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
-import { obterSessaoPar } from '@/lib/auth'
+import { obterSessaoPar, garantirSessaoAnonima } from '@/lib/auth'
 import ParoquiaGate from '../components/paroquia-gate'
 
 export default function Escala() {
@@ -15,6 +15,15 @@ export default function Escala() {
   useEffect(() => {
     let montado = true
     async function carregar() {
+      // Garante sessão anônima para que a RPC (role authenticated) não retorne 401.
+      try {
+        await garantirSessaoAnonima()
+      } catch (err) {
+        console.error('[Escala] sessão anônima falhou:', err)
+        if (montado) { setErro('Não foi possível entrar na paróquia. Tente novamente.'); setLoading(false) }
+        return
+      }
+
       const sessao = obterSessaoPar()
       if (!sessao) {
         if (montado) { setLoading(false); setErro('Sessão inválida.') }

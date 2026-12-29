@@ -48,7 +48,7 @@ let fail = 0
 function resultado(nome, ok, detalhe = '') {
   const linha = `${ok ? 'PASS' : 'FAIL'} — ${nome}`
   console.log(detalhe ? `${linha} | ${detalhe}` : linha)
-  if (ok) pass++ else fail++
+  if (ok) pass++; else fail++
 }
 
 async function login(email, senha) {

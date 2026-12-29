@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { obterSessaoPar, limparSessaoPar } from '@/lib/auth'
+import { obterSessaoPar, limparSessaoPar, garantirSessaoAnonima } from '@/lib/auth'
 
 // Valida no banco, via função SECURITY DEFINER, se o escala_par_id salvo no
 // localStorage realmente existe e está ativo. Sem isso, um usuário poderia
@@ -13,13 +13,27 @@ export default function ParoquiaGate({ children }) {
   const router = useRouter()
   const [ready, setReady] = useState(false)
   const [bloqueado, setBloqueado] = useState(false)
+  const [erro, setErro] = useState('')
 
   useEffect(() => {
     let montado = true
     async function verificar() {
       const sessao = obterSessaoPar()
       if (!sessao) {
+        // Sem par salvo: não é necessário criar sessão anônima. Redireciona.
         if (montado) { setBloqueado(true); setReady(true) }
+        return
+      }
+      try {
+        // Garante sessão anônima para que a RPC (role authenticated) não retorne 401.
+        await garantirSessaoAnonima()
+      } catch (err) {
+        console.error('[ParoquiaGate] sessão anônima falhou:', err)
+        if (montado) {
+          setErro('Não foi possível entrar na paróquia. Tente novamente.')
+          setReady(true)
+          setBloqueado(true)
+        }
         return
       }
       try {
@@ -35,18 +49,30 @@ export default function ParoquiaGate({ children }) {
         }
         if (montado) setReady(true)
       } catch {
-        limparSessaoPar()
-        if (montado) { setBloqueado(true); setReady(true) }
+        // Falha de rede ou permissão: não apaga o localStorage nem redireciona.
+        // Mostra erro e não libera o conteúdo protegido.
+        if (montado) {
+          setErro('Não foi possível validar a paróquia. Tente novamente.')
+          setReady(true)
+          setBloqueado(true)
+        }
       }
     }
     verificar()
     return () => { montado = false }
-  }, [router])
+  }, [])
+
+  // Redirect após o render, nunca durante (evita setState-in-render do React).
+  useEffect(() => {
+    if (bloqueado && !erro) router.replace('/')
+  }, [bloqueado, erro, router])
 
   if (!ready) return null
   if (bloqueado) {
-    router.push('/')
+    if (erro) return <p style={estiloErro}>{erro}</p>
     return null
   }
   return children
 }
+
+const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }
