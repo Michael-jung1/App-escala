@@ -72,3 +72,45 @@ Para uma arquitetura com garantia total de proteção de credenciais e permissõ
 4. **Sanitização de Mensagens**: Erros técnicos internos e stack traces de banco de dados são omitidos da interface do usuário.
 5. **Mitigação de Prompt Injection**: Instruções no parser delimitam dados de entrada de comandos e reforçam a integridade estrutural da extração.
 6. **Validação Rigorosa de Entradas**: Limites de tamanho, corte de espaços em branco e verificação de integridade antes da persistência no SQLite.
+
+---
+
+## 🌐 Versão Web (PWA Next.js + Supabase)
+
+Aplicativo web progressivo em **Next.js 14** (App Router) + **Supabase** (PostgreSQL + Auth + RLS), hospedado na Vercel (free). Sem servidor separado.
+
+### Funcionalidades
+- **Consulta de escala**: busca por nome com destaque, próxima celebração, agrupamento mensal.
+- **Calendário**: visualização mensal com filtro por função.
+- **Painel do coordenador**: login por e-mail/senha com gate via `middleware.js` em `/coordenador`, importação CSV com prévia e validações, salvamento de rascunho e publicação atômica.
+- **Offline**: cache da última escala por paróquia (`localStorage`, chave por `par_id`) para leitura sem rede.
+
+### Stack
+- Next.js 14.2.15, React 18.3.1
+- @supabase/supabase-js ^2.114.0, @supabase/ssr ^0.12.7
+- next-pwa 5.6.0
+
+### Comandos
+```bash
+# Servidor de desenvolvimento
+npm run dev
+
+# Build de produção
+npm run build
+```
+
+### Aplicação no Supabase (ordem obrigatória)
+Aplicar no SQL Editor, nesta ordem:
+1. `schema.sql` — tabelas e RLS base
+2. `supabase/rpc/validar_codigo_paroquia.sql` — versão original (sobrescrita pela 004)
+3. `002_rls_apertado.sql`
+4. `003_rls_endurecido.sql`
+5. `004_rls_pares.sql`
+6. `005_escala_multipla.sql`
+7. `004_rls_testes.sql` (executar com `ROLLBACK` para não persistir alterações de teste)
+
+Nunca colocar a pasta `rpc/` por último.
+
+### Segurança
+- `.env.local` com `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` nunca vai ao git.
+- Variáveis `NEXT_PUBLIC_*` são públicas no build.

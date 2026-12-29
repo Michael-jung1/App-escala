@@ -15,17 +15,21 @@
 - Migração: não há servidor antigo; dados estão local no app Android (SQLCipher). Reimportar planilhas antigas.
 
 ## Entregas (ordem)
-1. `feat/infra-supabase` — EM ANDAMENTO (schema, RLS, RPC validação de código, auth coordenador, tipos, client)
-2. `feat/codigo-paroquia-lembrado` — gate de entrada, lembra no device, limpa offline ao trocar código
-3. `feat/minha-escala` — busca, lembra nome, só futuras
-4. `feat/escala-dia-calendario` — calendário, filtro igreja, agrupado por dia, dias passados
-5. `feat/coordenador-publicacao` — login coordenador, importar planilha, prévia com avisos, publicar rascunho/publicado
+1. `5e711614` feat(escala): suporte a múltiplas pessoas, horário e publicação atômica — CONCLUÍDA
+2. `9bed5abb` feat(web): formata datas BR, busca com destaque em escala e agrupamento mensal — CONCLUÍDA
+3. `6348a552` feat(coordenador): importa CSV com prévia, validações e suporte a horário — CONCLUÍDA
+4. `4a7fecbf` feat(coordenador): edita prévia e salva rascunho em pessoas, postos e escalacoes — CONCLUÍDA
+5. `42bc3ba7` feat(pwa): salva última escala no localStorage para leitura offline — CONCLUÍDA
+6. Item 6 (escala múltipla) — CONCLUÍDA (mesmos commits acima)
+7. Item 7 (funcionalidades: busca/destaque/calendário/importação/offline) — CONCLUÍDA (mesmos commits acima)
+8. Item 8 (documentação) — EM ANDAMENTO (este plano)
 
 ## Entregas concluídas
-- (nenhuma ainda)
+- Itens 1 a 7 da entrega 1 (infra Supabase) na branch `backup-notebook-2026`
 
 ## Pendências
-- Entregas 2 a 5
-- Backup/exportação CSV/JSON
-- Testes RLS e código (dentro da entrega 1)
-- Roteiro de teste para o piloto após cada entrega
+- Aplicar migrações no Supabase de teste (schema.sql → rpc/validar_codigo_paroquia.sql → 002 → 003 → 004_rls_pares.sql → 005_escala_multipla.sql → 004_rls_testes.sql com ROLLBACK) e aprovar com o piloto.
+- Backup/exportação CSV/JSON.
+- Testes RLS e código.
+- Roteiro de teste para o piloto após cada entrega.
+- Decidir sobre abertura de PRs (usuário decide; nunca fazer merge/close sozinho).
