@@ -2,7 +2,7 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { parseDataBRParaISO } from '@/lib/datas'
 import CoordenadorGate from '../components/coordenador-gate'
@@ -40,6 +40,16 @@ function CoordenadorConteudo() {
   const [erroNovoFuncao, setErroNovoFuncao] = useState('')
   const [erroNovoData, setErroNovoData] = useState('')
   const [erroNovoHorario, setErroNovoHorario] = useState('')
+  // Funções/pessoas do período selecionado: só libera o salvamento quando carregadas
+  const [dadosProntos, setDadosProntos] = useState(false)
+  const [carregandoDados, setCarregandoDados] = useState(false)
+  const selecaoAtual = useRef(null)
+  // Criação de período em rascunho
+  const [igrejas, setIgrejas] = useState([])
+  const [novoMes, setNovoMes] = useState('')
+  const [novaIgreja, setNovaIgreja] = useState('')
+  const [criando, setCriando] = useState(false)
+  const [erroPeriodo, setErroPeriodo] = useState('')
 
   // Igreja(s) vinculadas ao coordenador logado — busca explícita no frontend
   // (defense in depth: o RLS do Postgres já impõe isso no banco, mas filtrar aqui
@@ -69,19 +79,29 @@ function CoordenadorConteudo() {
       const igrejaIds = await buscarIgrejasVinculadas()
       if (igrejaIds.length === 0) {
         setPeriodos([])
-        setLoading(false)
-        return
+        setIgrejas([])
+        return []
       }
+
+      const { data: listaIgrejas, error: igrejasError } = await supabase
+        .from('igrejas')
+        .select('id, nome')
+        .in('id', igrejaIds)
+        .order('nome', { ascending: true })
+      if (igrejasError) throw igrejasError
+      setIgrejas(listaIgrejas || [])
 
       const { data, error } = await supabase
         .from('periodos')
-        .select('id, referencia, status, igrejas(nome)')
+        .select('id, referencia, status, igreja_id, igrejas(nome)')
         .in('igreja_id', igrejaIds)
         .order('referencia', { ascending: true })
       if (error) throw error
       setPeriodos(data || [])
+      return data || []
     } catch {
       setErro('Erro ao carregar períodos.')
+      return null
     } finally {
       setLoading(false)
     }
@@ -388,14 +408,114 @@ function CoordenadorConteudo() {
     setNovoHorario('')
   }
 
+  async function selecionarPeriodo(id, lista = periodos) {
+    selecaoAtual.current = id
+    setPeriodoSelecionado(id)
+    setFuncoes([])
+    setPessoas([])
+    setDadosProntos(false)
+    setCarregandoDados(false)
+    setErro('')
+    if (!id) return
+
+    const igrejaId = lista.find((p) => p.id === id)?.igreja_id
+    if (!igrejaId) {
+      setErro('Período sem igreja vinculada.')
+      return
+    }
+
+    setCarregandoDados(true)
+    try {
+      const [fRes, pRes] = await Promise.all([
+        supabase
+          .from('funcoes')
+          .select('id, nome')
+          .eq('igreja_id', igrejaId)
+          .order('nome', { ascending: true }),
+        supabase
+          .from('pessoas')
+          .select('id, primeiro_nome, inicial_sobrenome')
+          .eq('igreja_id', igrejaId)
+          .order('primeiro_nome', { ascending: true }),
+      ])
+      if (selecaoAtual.current !== id) return // outra seleção foi feita nesse meio tempo
+      if (fRes.error) throw fRes.error
+      if (pRes.error) throw pRes.error
+      setFuncoes(fRes.data || [])
+      setPessoas((pRes.data || []).map((p) => ({
+        id: p.id,
+        primeiro_nome: p.primeiro_nome,
+        inicial_sobrenome: p.inicial_sobrenome,
+        nomeExibicao: p.inicial_sobrenome
+          ? `${p.primeiro_nome} ${p.inicial_sobrenome}.`
+          : p.primeiro_nome,
+      })))
+      setDadosProntos(true)
+    } catch {
+      if (selecaoAtual.current === id) setErro('Erro ao carregar funções e pessoas da igreja.')
+    } finally {
+      if (selecaoAtual.current === id) setCarregandoDados(false)
+    }
+  }
+
+  async function criarPeriodo() {
+    setErroPeriodo('')
+    const referencia = novoMes.trim()
+    const igrejaId = igrejas.length === 1 ? igrejas[0].id : novaIgreja
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(referencia)) {
+      setErroPeriodo('Informe o mês no formato AAAA-MM (ex.: 2027-03).')
+      return
+    }
+    if (!igrejaId) {
+      setErroPeriodo('Escolha a igreja.')
+      return
+    }
+
+    setCriando(true)
+    try {
+      // Qualquer status conta: um rascunho de mês já publicado falharia ao publicar.
+      const { data: existentes, error: buscaError } = await supabase
+        .from('periodos')
+        .select('status')
+        .eq('igreja_id', igrejaId)
+        .eq('referencia', referencia)
+        .limit(1)
+      if (buscaError) throw buscaError
+      if (existentes?.length) {
+        setErroPeriodo(`Já existe o período ${referencia} (${existentes[0].status}) nesta igreja.`)
+        return
+      }
+
+      const { data: novo, error } = await supabase
+        .from('periodos')
+        .insert({ igreja_id: igrejaId, referencia, status: 'rascunho' })
+        .select('id')
+        .single()
+      if (error) throw error
+
+      setNovoMes('')
+      setMensagemSucesso('')
+      const lista = await carregar()
+      if (lista) await selecionarPeriodo(novo.id, lista)
+    } catch (err) {
+      setErroPeriodo(
+        err?.code === '23505'
+          ? `Já existe o período ${referencia} nesta igreja.`
+          : 'Erro ao criar o período.'
+      )
+    } finally {
+      setCriando(false)
+    }
+  }
+
   async function salvarRascunho() {
-    if (!periodoSelecionado) return
+    if (!periodoSelecionado || !dadosProntos) return
     if (erroCritico || preview.some((l) => !l.valido)) return
 
     const periodo = periodos.find((p) => p.id === periodoSelecionado)
-    if (!periodo) return
+    if (!periodo || periodo.status !== 'rascunho') return
 
-    const igrejaId = periodo.igrejas?.id
+    const igrejaId = periodo.igreja_id
     if (!igrejaId) {
       setErro('Período sem igreja vinculada.')
       return
@@ -408,6 +528,18 @@ function CoordenadorConteudo() {
     // Map de pessoas da igreja (normalizado por nome exibição)
     const pessoaPorNome = new Map()
     pessoas.forEach((p) => pessoaPorNome.set(normalizarCabecalho(p.nomeExibicao), p))
+
+    // Confere todas as funções antes da primeira gravação (evita salvamento parcial)
+    const faltando = [...new Set(
+      preview
+        .filter((l) => !funcaoPorNome.has(normalizarCabecalho(l.funcao)))
+        .map((l) => l.funcao)
+    )]
+    if (faltando.length > 0) {
+      setMensagemSucesso('')
+      setErro(`Função não encontrada nesta igreja: ${faltando.join(', ')}. Nada foi salvo.`)
+      return
+    }
 
     // Map local de postos já criados/encontrados neste salvamento
     const postoCache = new Map()
@@ -440,9 +572,6 @@ function CoordenadorConteudo() {
 
         // 2. Casar função
         const funcao = funcaoPorNome.get(normalizarCabecalho(linha.funcao))
-        if (!funcao) {
-          throw new Error(`Função "${linha.funcao}" não encontrada nesta igreja.`)
-        }
 
         // 3. Reaproveitar/criar posto (periodo_id, funcao_id, horario)
         const horario = linha.horario || null
@@ -520,6 +649,8 @@ function CoordenadorConteudo() {
         setErro(data?.mensagem || 'Não foi possível publicar o período.')
         return
       }
+      if (selecaoAtual.current === id) await selecionarPeriodo(null)
+      setMensagemSucesso('')
       await carregar()
     } catch {
       setErro('Erro ao publicar período.')
@@ -531,6 +662,15 @@ function CoordenadorConteudo() {
   }, [])
 
   if (loading) return null
+
+  const temRascunho = periodos.some((p) => p.status === 'rascunho')
+
+  let motivoBloqueio = ''
+  if (!periodoSelecionado) motivoBloqueio = 'Escolha um período em rascunho para salvar.'
+  else if (carregandoDados) motivoBloqueio = 'Carregando funções e pessoas da igreja...'
+  else if (!dadosProntos) motivoBloqueio = 'Não foi possível carregar os dados. Selecione o período novamente.'
+  else if (erroCritico || preview.some((l) => !l.valido)) motivoBloqueio = 'Corrija as linhas inválidas antes de salvar.'
+  const salvarDesativado = salvando || preview.length === 0 || motivoBloqueio !== ''
 
   return (
     <main style={estiloCentralizado}>
@@ -567,43 +707,8 @@ function CoordenadorConteudo() {
         <label style={estiloLabel}>Período (rascunho):</label>
         <select
           value={periodoSelecionado || ''}
-          onChange={async (ev) => {
-            const id = ev.target.value || null
-            setPeriodoSelecionado(id)
-            setFuncoes([])
-            setPessoas([])
-            if (!id) return
-            const igrejaIds = await buscarIgrejasVinculadas()
-            const igrejaId = periodos.find((p) => p.id === id)?.igrejas?.id
-            if (!igrejaId || !igrejaIds.includes(igrejaId)) return
-            try {
-              const [fRes, pRes] = await Promise.all([
-                supabase
-                  .from('funcoes')
-                  .select('id, nome')
-                  .eq('igreja_id', igrejaId)
-                  .order('nome', { ascending: true }),
-                supabase
-                  .from('pessoas')
-                  .select('id, primeiro_nome, inicial_sobrenome')
-                  .eq('igreja_id', igrejaId)
-                  .order('primeiro_nome', { ascending: true }),
-              ])
-              if (fRes.error) throw fRes.error
-              if (pRes.error) throw pRes.error
-              setFuncoes(fRes.data || [])
-              setPessoas((pRes.data || []).map((p) => ({
-                id: p.id,
-                primeiro_nome: p.primeiro_nome,
-                inicial_sobrenome: p.inicial_sobrenome,
-                nomeExibicao: p.inicial_sobrenome
-                  ? `${p.primeiro_nome} ${p.inicial_sobrenome}.`
-                  : p.primeiro_nome,
-              })))
-            } catch {
-              setErro('Erro ao carregar funções e pessoas da igreja.')
-            }
-          }}
+          onChange={(ev) => selecionarPeriodo(ev.target.value || null)}
+          disabled={salvando}
           style={estiloSelect}
         >
           <option value="">Escolha um período</option>
@@ -614,12 +719,53 @@ function CoordenadorConteudo() {
             ))}
         </select>
       </div>
+      {!temRascunho && (
+        <p style={estiloResumo}>Não há período em rascunho. Crie um abaixo.</p>
+      )}
+      {igrejas.length === 0 ? (
+        <p style={estiloResumo}>Nenhuma igreja vinculada à sua conta.</p>
+      ) : (
+        <div style={estiloNovoPeriodo}>
+          <h3 style={estiloTituloNovaLinha}>Criar período em rascunho</h3>
+          <div style={estiloFormNovaLinha}>
+            <input
+              type="month"
+              aria-label="Mês do período"
+              placeholder="AAAA-MM"
+              value={novoMes}
+              onChange={(ev) => { setNovoMes(ev.target.value); setErroPeriodo('') }}
+              style={estiloInputNovaLinha}
+            />
+            {igrejas.length > 1 && (
+              <select
+                aria-label="Igreja do período"
+                value={novaIgreja}
+                onChange={(ev) => { setNovaIgreja(ev.target.value); setErroPeriodo('') }}
+                style={estiloSelect}
+              >
+                <option value="">Escolha a igreja</option>
+                {igrejas.map((ig) => (
+                  <option key={ig.id} value={ig.id}>{ig.nome}</option>
+                ))}
+              </select>
+            )}
+            <button
+              onClick={criarPeriodo}
+              disabled={criando || salvando}
+              style={estiloBotaoAdicionarLinha}
+            >
+              {criando ? 'Criando...' : 'Criar rascunho'}
+            </button>
+          </div>
+          {erroPeriodo && <span style={estiloErroCampo}>{erroPeriodo}</span>}
+        </div>
+      )}
+      {mensagemSucesso && <p style={estiloSucesso}>{mensagemSucesso}</p>}
+      {salvoCount > 0 && (
+        <p style={estiloResumo}>{salvoCount} escalação(ões) salva(s) nesta sessão.</p>
+      )}
       {preview.length > 0 && (
         <>
-          {mensagemSucesso && <p style={estiloSucesso}>{mensagemSucesso}</p>}
-          {salvoCount > 0 && (
-            <p style={estiloResumo}>{salvoCount} escalação(ões) salva(s) nesta sessão.</p>
-          )}
           <p style={estiloResumo}>
             {preview.length} linha(s) lida(s) — {preview.filter((l) => l.valido).length} válida(s)
           </p>
@@ -855,17 +1001,14 @@ function CoordenadorConteudo() {
           </section>
           <button
             onClick={salvarRascunho}
-            disabled={
-              salvando ||
-              erroCritico ||
-              preview.length === 0 ||
-              preview.some((l) => !l.valido) ||
-              !periodoSelecionado
-            }
-            style={estiloBotaoSalvar}
+            disabled={salvarDesativado}
+            style={salvarDesativado
+              ? { ...estiloBotaoSalvar, opacity: 0.5, cursor: 'not-allowed' }
+              : estiloBotaoSalvar}
           >
             {salvando ? 'Salvando...' : 'Salvar no período rascunho'}
           </button>
+          {motivoBloqueio && <p style={estiloResumo}>{motivoBloqueio}</p>}
         </>
       )}
     </section>
@@ -899,6 +1042,7 @@ const estiloInputArquivo = {
 const estiloSelecaoPeriodo = {
   display: 'flex', alignItems: 'center', gap: 10, width: '100%', maxWidth: 500, marginBottom: 12,
 }
+const estiloNovoPeriodo = { marginBottom: 12 }
 const estiloLabel = { fontSize: 14, color: '#374151', marginRight: 6 }
 const estiloSelect = {
   padding: 8, fontSize: 14, border: '1px solid #e5e5e5', borderRadius: 6,
