@@ -15,3 +15,12 @@ app/release/
 /kotlin-profile/
 /wrapper/
 /android/
+
+# App web (Next.js + Supabase)
+node_modules/
+.next/
+.env.local
+.env.*.local
+public/sw.js
+public/workbox-*.js
+npm-debug.log*
