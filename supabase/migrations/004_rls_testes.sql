@@ -47,7 +47,7 @@ insert into public.coordenadores(id,auth_user_id,nome) values
  ('d0000000-0000-0000-0000-000000000001','a0000000-0000-0000-0000-000000000001','CA');
 insert into public.coordenador_igreja values
  ('d0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-00000000000a'),
- ('d0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-00000000000a2');
+ ('d0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-0000000000a2');
 
 -- ANON: não lê paroquias diretamente
 set local role anon;
@@ -60,11 +60,11 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"a0000000-0000-0000-0000-000000000002"}';
 select pg_temp.negado('membro não lê paroquias', 'select id, nome from public.paroquias');
 select pg_temp.confere('membro sem vínculo não lê escala P1',
-  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000001')->>'valido' = 'false');
+  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000001'::uuid)->>'valido' = 'false');
 select pg_temp.confere('membro sem vínculo não lê calendário P1',
-  public.obter_calendario_da_paroquia('b0000000-0000-0000-0000-000000000001')->>'valido' = 'false');
+  public.obter_calendario_da_paroquia('b0000000-0000-0000-0000-000000000001'::uuid)->>'valido' = 'false');
 select pg_temp.confere('membro sem vínculo não valida paróquia P1',
-  public.par_existe_ativa('b0000000-0000-0000-0000-000000000001')->>'existe' = 'false');
+  public.par_existe_ativa('b0000000-0000-0000-0000-000000000001'::uuid)->>'existe' = 'false');
 
 -- MEMBRO 1 valida código da P1: deve criar vínculo e liberar leitura
 select pg_temp.confere('código certo aceita e cria vínculo',
@@ -72,11 +72,11 @@ select pg_temp.confere('código certo aceita e cria vínculo',
 select pg_temp.linhas('membro 1 tem vínculo em membro_paroquia', 'select * from public.membro_paroquia', 1);
 
 select pg_temp.confere('após vínculo lê escala P1',
-  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000001')->>'valido' = 'true');
+  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000001'::uuid)->>'valido' = 'true');
 select pg_temp.confere('após vínculo lê calendário P1',
-  public.obter_calendario_da_paroquia('b0000000-0000-0000-0000-000000000001')->>'valido' = 'true');
+  public.obter_calendario_da_paroquia('b0000000-0000-0000-0000-000000000001'::uuid)->>'valido' = 'true');
 select pg_temp.confere('não lê escala de outra paróquia P2',
-  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000002')->>'valido' = 'false');
+  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000002'::uuid)->>'valido' = 'false');
 
 -- MEMBRO 1: 5 falhas com o mesmo usuário e 5 device_ids diferentes → não bypassa
 set local request.jwt.claims = '{"sub":"a0000000-0000-0000-0000-000000000002"}';
@@ -91,7 +91,7 @@ select pg_temp.confere('bloqueia após 5 falhas mesmo usuário, device_ids difer
 -- Coordenador A (vinculado a igreja de P1) lê escala P1 sem membro_paroquia
 set local request.jwt.claims = '{"sub":"a0000000-0000-0000-0000-000000000001"}';
 select pg_temp.confere('coordenador vinculado lê escala P1 sem membro_paroquia',
-  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000001')->>'valido' = 'true');
+  public.obter_escala_da_paroquia('b0000000-0000-0000-0000-000000000001'::uuid)->>'valido' = 'true');
 
 -- INSERT direto em membro_paroquia por cliente é barrado (sem política de insert)
 select pg_temp.negado('cliente não insere vínculo direto',

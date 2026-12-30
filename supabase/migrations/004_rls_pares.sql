@@ -35,7 +35,9 @@ exception when others then
     -- constraint já removida ou não existe; segue
 end $$;
 
-drop constraint if exists tentativas_acesso_auth_user_id_device_id_key;
+alter table public.tentativas_acesso
+  drop constraint if exists tentativas_acesso_auth_user_id_device_id_key;
+
 
 alter table public.tentativas_acesso
     add constraint tentativas_acesso_auth_user_id_device_id_key

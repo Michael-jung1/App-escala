@@ -71,7 +71,6 @@ as $$
 declare
     v_coord_id uuid;
     v_igreja_id uuid;
-    v_result json;
 begin
     -- Coordenador vinculado à igreja do período?
     select c.id, p.igreja_id
@@ -93,11 +92,9 @@ begin
     set status = 'publicado',
         publicado_por = v_coord_id,
         publicado_em = now(),
-        versao_sync = versao_sync + 1
+        versao_sync = coalesce(versao_sync, 0) + 1
     where id = p_periodo_id
-      and igreja_id = v_igreja_id
-    returning id
-    into v_result;
+      and igreja_id = v_igreja_id;
 
     if not found then
         return json_build_object(
