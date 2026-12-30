@@ -11,7 +11,19 @@ export default function Nav() {
   const router = useRouter()
   const [links, setLinks] = useState([])
   const [isCoordenador, setIsCoordenador] = useState(false)
+  const [temSessaoPar, setTemSessaoPar] = useState(false)
   const [loading, setLoading] = useState(true)
+
+  // Registra o Service Worker (next-pwa gera /sw.js em public/). O auto-register
+  // do next-pwa não funciona no Next.js 14 App Router (não há _document), então
+  // registra-se manualmente no client para habilitar o modo offline.
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch((err) => {
+        console.error('[SW] falha ao registrar:', err)
+      })
+    }
+  }, [])
 
   function montarLinks(sessaoPar, user) {
     const ehCoord = !!user && !user.is_anonymous
@@ -44,6 +56,7 @@ export default function Nav() {
       const { data: { session } } = await supabase.auth.getSession()
       if (!montado) return
       setLinks(montarLinks(sessaoPar, session?.user))
+      setTemSessaoPar(!!sessaoPar)
       setLoading(false)
     }
 
@@ -55,6 +68,7 @@ export default function Nav() {
         if (!montado) return
         const sessaoPar = obterSessaoPar()
         setLinks(montarLinks(sessaoPar, session?.user))
+        setTemSessaoPar(!!sessaoPar)
         setLoading(false)
       }
     )
@@ -93,8 +107,8 @@ export default function Nav() {
           {l.label}
         </Link>
       ))}
-      {isCoordenador && (
-        <button onClick={sair} style={estiloBotaoSair}>
+      {(temSessaoPar || isCoordenador) && (
+        <button onClick={sair} style={{ ...estiloBotaoSair, marginLeft: 'auto' }}>
           Sair
         </button>
       )}

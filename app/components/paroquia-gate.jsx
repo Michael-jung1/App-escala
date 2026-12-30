@@ -15,6 +15,20 @@ export default function ParoquiaGate({ children }) {
   const [bloqueado, setBloqueado] = useState(false)
   const [erro, setErro] = useState('')
 
+  function ehErroDeRede(err) {
+    if (!navigator.onLine) return true
+    const msg = String(err?.message || err || '')
+    return /Failed to fetch|network|TypeError/i.test(msg)
+  }
+
+  // Se está offline (ou erro de rede) e já há sessão de paróquia local, não
+  // invalida a sessão nem redireciona: deixa a página renderizar com o cache
+  // offline. Só bloqueia/redireciona quando o servidor realmente responde que a
+  // paróquia expirou ou foi invalidada.
+  function podeUsarCache(sessao) {
+    return !!sessao
+  }
+
   useEffect(() => {
     let montado = true
     async function verificar() {
@@ -29,6 +43,13 @@ export default function ParoquiaGate({ children }) {
         await garantirSessaoAnonima()
       } catch (err) {
         console.error('[ParoquiaGate] sessão anônima falhou:', err)
+        if (montado && ehErroDeRede(err) && podeUsarCache(sessao)) {
+          // Sem rede mas há sessão local: deixa usar cache offline.
+          setReady(true)
+          setBloqueado(false)
+          setErro('')
+          return
+        }
         if (montado) {
           setErro('Não foi possível entrar na paróquia. Tente novamente.')
           setReady(true)
@@ -43,6 +64,12 @@ export default function ParoquiaGate({ children }) {
           p_id: sessao.parId,
         })
         if (error || !data?.existe) {
+          // Erro de rede com sessão local: não invalida, deixa usar cache offline.
+          // Apenas erro/resposta do servidor (paróquia inexistente ou inativa)
+          // limpa a sessão e redireciona para revalidar.
+          if (error && ehErroDeRede(error) && podeUsarCache(sessao)) {
+            if (montado) { setReady(true); setBloqueado(false); setErro(''); return }
+          }
           limparSessaoPar(sessao.parId)
           if (montado) {
             setReady(true)
@@ -51,7 +78,16 @@ export default function ParoquiaGate({ children }) {
           return
         }
         if (montado) setReady(true)
-      } catch {
+      } catch (err) {
+        // Falha de rede ou permissão: se há sessão local, não bloqueia — a
+        // página renderiza com o cache offline. Bloqueia apenas se não há
+        // sessão local para usar.
+        if (montado && ehErroDeRede(err) && podeUsarCache(sessao)) {
+          setReady(true)
+          setBloqueado(false)
+          setErro('')
+          return
+        }
         // Falha de rede ou permissão: não apaga o localStorage nem redireciona.
         // Mostra erro e não libera o conteúdo protegido.
         if (montado) {
