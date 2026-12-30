@@ -22,3 +22,5 @@
 - **2026-11-03 — Galeria na revisão aceita várias imagens, mas processa só a primeira** (evita concorrência).
 - **2026-11-04 — SQLCipher migrado para `net.zetetic:sqlcipher-android:4.6.1` + NDK r28** (libs nativas alinhadas a 16 KB, exigência do Android 14+).
 - **2026-12-28 — Auth coordenador com Supabase Auth + RLS (Next.js PWA):** `@supabase/ssr` para `createServerClient`/`createBrowserClient`; `middleware.js` (raiz) auth-gate em `/coordenador`; `CoordenadorGate` exige linha própria em `coordenadores`; login via `signInWithPassword` (chave `password`, não `senha`). Políticas públicas de leitura/escrita removidas (`leitura_publica_escala.sql`, `privilegios_anon.sql`).
+- **2026-12-30 — Migração idempotente 006 em vez de editar 002-005:** o `grant SELECT` em `coordenador_igreja` para `authenticated` faltava em 002 (aparece em 003, ordem dependente); criando 006 separada, sem reescrever migrações já aplicadas, e aplicando em produção após 005.
+- **2026-12-30 — Ordem de migrações para produção:** schema.sql → rpc/validar_codigo_paroquia.sql → 002 → 003 → 004_rls_pares.sql → 005_escala_multipla.sql → 006_fix_coordenador_igreja.sql.

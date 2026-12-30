@@ -97,3 +97,9 @@
 - **Correção bug login**: `signInWithPassword` agora envia chave `password` (não `senha`); build ✅.
 - **Testes RLS reescritos**: `002_rls_apertado_testes.sql` com harness `test_results`; 40 casos aprovados no projeto de teste.
 - Pendente: primeiro admin criado pelo piloto e vinculado a igrejas em `coordenador_igreja`.
+
+### 2026-12-30
+- **Separação web/PWA em branch limpa**: `feat/web-pwa-supabase-pr` a partir de `origin/main`; 44 arquivos (web + Supabase + docs), zero Android; Draft PR #3 aberto.
+- **Migração 006 criada**: `supabase/migrations/006_fix_coordenador_igreja.sql` — grant SELECT + RLS policy `coordenador_igreja_own_links`, idempotente, corrige 403 sem alterar 002-005.
+- **Correções painel coordenador**: `app/coordenador/page.jsx` — erro de vínculo de igreja exibido, edição de função, máscaras data/horário com rejeição por dígito, botão Adicionar desabilitado em linha inválida, validação em tempo real dos campos manuais.
+- **Limpeza cache offline global**: `lib/auth.js` — `limparSessaoPar` limpa todos os `escala_offline_*`.

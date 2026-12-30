@@ -16,6 +16,10 @@
 - **Telemetria** (2026-10-27): Firebase Analytics + Crashlytics + App Check, `AnalyticsEvents`, `CrashlyticsHelper`.
 - **Testes**: 5 suítes unitárias (ValidadorEscala, ExtratorEscalaRetry, MapeadorExtracaoJson, CsvInOut, SecurityAndValidation) + instrumentação (`CoordenadorLoginTest`, `ImportacaoCompletaTest`).
 - **Refatoração** `EscalaDoDiaScreen` (2026-11-02): `ChurchAccordion` removeu ~150 linhas duplicadas.
+- **Separação web/PWA em branch limpa** (2026-12-30): `feat/web-pwa-supabase-pr` a partir de `origin/main`; 44 arquivos (web + Supabase + docs), zero Android; Draft PR #3 aberto (`app/coordenador/page.jsx`, `lib/auth.js`, `lib/offline.js`, `jsconfig.json`, `supabase/migrations/006_fix_coordenador_igreja.sql`).
+- **Migração 006 coordenador_igreja** (2026-12-30): `supabase/migrations/006_fix_coordenador_igreja.sql` — grant SELECT + RLS policy `coordenador_igreja_own_links`, idempotente, corrige 403 sem alterar 002-005.
+- **Correções painel coordenador (web)** (2026-12-30): `app/coordenador/page.jsx` — erro de vínculo de igreja exibido, edição de função, máscaras data/horário com rejeição por dígito, botão Adicionar desabilitado em linha inválida, validação em tempo real dos campos manuais.
+- **Limpeza cache offline global** (2026-12-30): `lib/auth.js` — `limparSessaoPar` limpa todos os `escala_offline_*`.
 - **Build e limpeza**: SSL do build resolvido (2026-10-22), TODO obsoleto removido, `CLAUDE.md` local, mocks movidos para `test/` (`MockScheduleRepository` em `main/`).
 - **Auth coordenador (Etapa 2, Next.js + Supabase)**: login/logout com `@supabase/ssr`, auth-gate `middleware.js` em `/coordenador`, `CoordenadorGate` exige linha em `coordenadores`, `Nav` Entrar/Sair; build ✅. (2026-12-28; `lib/supabase.js`, `middleware.js`, `app/components/coordenador-gate.jsx`, `app/auth/login/page.jsx`, `app/auth/logout/route.jsx`, `app/coordenador/page.jsx`, `app/components/nav.jsx`).
 - **Remoção acesso público (Etapa 2)**: deletados `supabase/policies/leitura_publica_escala.sql` e `supabase/policies/privilegios_anon.sql`; `anon` sem privilégios de leitura/escrita nas tabelas de escala. (2026-12-28).
