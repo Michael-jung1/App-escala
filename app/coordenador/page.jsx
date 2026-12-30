@@ -122,16 +122,54 @@ function CoordenadorConteudo() {
   }
 
   // Máscara numérica: permite apenas dígitos, limite de 8 (DDMMAAAA).
-  function formatarData(v) {
-    const d = String(v || '').replace(/\D/g, '').slice(0, 8)
+  // Rejeita o dígito imediatamente se formar um dia/mes/ano impossível durante a digitação.
+  function formatarData(novoValor, valorAnterior) {
+    const d = String(novoValor || '').replace(/\D/g, '').slice(0, 8)
+
+    // Apagando (Backspace): permite sem restrição.
+    if (d.length < String(valorAnterior || '').replace(/\D/g, '').length) {
+      if (d.length <= 2) return d
+      if (d.length <= 4) return d.slice(0, 2) + '/' + d.slice(2)
+      return d.slice(0, 2) + '/' + d.slice(2, 4) + '/' + d.slice(4)
+    }
+
+    // 1º dígito (dia dezena): 0-3
+    if (d.length >= 1 && d[0] > '3') return valorAnterior
+    // 2º dígito (dia unidade): se dia dezena é 3, só 0-1; senão 0-9
+    if (d.length >= 2 && d[0] === '3' && d[1] > '1') return valorAnterior
+    // 3º dígito (mês dezena): 0-1
+    if (d.length >= 3 && d[2] > '1') return valorAnterior
+    // 4º dígito (mês unidade): se mês dezena é 1, só 0-2; senão 0-9
+    if (d.length >= 4 && d[2] === '1' && d[3] > '2') return valorAnterior
+    // Ano (posições 4-7): rejeita 0000-0009 e 9999; aceita 2020-2100 quando completo.
+    if (d.length === 8) {
+      const ano = parseInt(d.slice(4), 10)
+      if (ano < 2000 || ano > 2100) return valorAnterior
+    }
+
     if (d.length <= 2) return d
     if (d.length <= 4) return d.slice(0, 2) + '/' + d.slice(2)
     return d.slice(0, 2) + '/' + d.slice(2, 4) + '/' + d.slice(4)
   }
 
   // Máscara numérica: permite apenas dígitos, limite de 4 (HHMM).
-  function formatarHorario(v) {
-    const h = String(v || '').replace(/\D/g, '').slice(0, 4)
+  // Rejeita o dígito imediatamente se formar hora/minuto impossível durante a digitação.
+  function formatarHorario(novoValor, valorAnterior) {
+    const h = String(novoValor || '').replace(/\D/g, '').slice(0, 4)
+
+    // Apagando (Backspace): permite sem restrição.
+    if (h.length < String(valorAnterior || '').replace(/\D/g, '').length) {
+      if (h.length <= 2) return h
+      return h.slice(0, 2) + ':' + h.slice(2)
+    }
+
+    // 1º dígito (hora dezena): 0-2
+    if (h.length >= 1 && h[0] > '2') return valorAnterior
+    // 2º dígito (hora unidade): se 0 ou 1, 0-9; se 2, 0-3
+    if (h.length >= 2 && h[0] === '2' && h[1] > '3') return valorAnterior
+    // 3º dígito (minuto dezena): 0-5
+    if (h.length >= 3 && h[2] > '5') return valorAnterior
+
     if (h.length <= 2) return h
     return h.slice(0, 2) + ':' + h.slice(2)
   }
@@ -303,6 +341,12 @@ function CoordenadorConteudo() {
     if (!novoFuncao) erros.push('função ausente')
     if (!dataValidacao.valido) erros.push('data inválida')
     if (!horarioValidacao.valido) erros.push('horário inválido')
+
+    if (erros.length > 0) {
+      setAvisos((prev) => [...prev, erros.join(', ')])
+      setErroCritico(true)
+      return
+    }
 
     const nova = {
       linha: preview.length > 0 ? Math.max(...preview.map((l) => l.linha)) + 1 : 1,
@@ -614,7 +658,7 @@ function CoordenadorConteudo() {
                         <input
                           value={l.data}
                           onChange={(ev) => {
-                            revalidarLinha(i, 'data', formatarData(ev.target.value))
+                            revalidarLinha(i, 'data', formatarData(ev.target.value, l.data))
                           }}
                           maxLength={10}
                           inputMode="numeric"
@@ -630,7 +674,7 @@ function CoordenadorConteudo() {
                         <input
                           value={l.horario}
                           onChange={(ev) => {
-                            revalidarLinha(i, 'horario', formatarHorario(ev.target.value))
+                            revalidarLinha(i, 'horario', formatarHorario(ev.target.value, l.horario))
                           }}
                           maxLength={5}
                           inputMode="numeric"
@@ -652,6 +696,7 @@ function CoordenadorConteudo() {
                       {editando ? (
                         <>
                           <button
+                            disabled={!l.valido}
                             onClick={() => {
                               // Revalida a linha editada
                               const dataValidacao = parsearDataValida(l.data)
@@ -745,7 +790,7 @@ function CoordenadorConteudo() {
               <input
                 placeholder="Data (DD/MM/AAAA)"
                 value={novoData}
-                onChange={(ev) => setNovoData(formatarData(ev.target.value))}
+                onChange={(ev) => setNovoData(formatarData(ev.target.value, novoData))}
                 maxLength={10}
                 inputMode="numeric"
                 style={estiloInputNovaLinha}
@@ -753,7 +798,7 @@ function CoordenadorConteudo() {
               <input
                 placeholder="Horário (HH:MM)"
                 value={novoHorario}
-                onChange={(ev) => setNovoHorario(formatarHorario(ev.target.value))}
+                onChange={(ev) => setNovoHorario(formatarHorario(ev.target.value, novoHorario))}
                 maxLength={5}
                 inputMode="numeric"
                 style={estiloInputNovaLinha}
