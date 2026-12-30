@@ -35,6 +35,11 @@ function CoordenadorConteudo() {
   const [novoFuncao, setNovoFuncao] = useState('')
   const [novoData, setNovoData] = useState('')
   const [novoHorario, setNovoHorario] = useState('')
+  // Feedback de erro em tempo real (limpo assim que o campo fica válido)
+  const [erroNovoNome, setErroNovoNome] = useState('')
+  const [erroNovoFuncao, setErroNovoFuncao] = useState('')
+  const [erroNovoData, setErroNovoData] = useState('')
+  const [erroNovoHorario, setErroNovoHorario] = useState('')
 
   // Igreja(s) vinculadas ao coordenador logado — busca explícita no frontend
   // (defense in depth: o RLS do Postgres já impõe isso no banco, mas filtrar aqui
@@ -197,6 +202,23 @@ function CoordenadorConteudo() {
     setErroCritico((prev) => prev.some((x) => !x.valido))
   }
 
+  // Valida um campo da linha manual e retorna a mensagem de erro (ou '' se valido).
+  function validarCampoManual(campo, valor) {
+    if (campo === 'nome') return valor ? '' : 'nome obrigatório'
+    if (campo === 'funcao') return valor ? '' : 'função obrigatória'
+    if (campo === 'data') {
+      if (!valor) return 'data obrigatória'
+      const dv = parsearDataValida(valor)
+      return dv.valido ? '' : 'data inválida'
+    }
+    if (campo === 'horario') {
+      if (!valor) return 'horário obrigatório'
+      const hv = validarHorario(valor)
+      return hv.valido ? '' : 'horário inválido'
+    }
+    return ''
+  }
+
   function separarNome(nomeCompleto) {
     const partes = String(nomeCompleto || '').trim().split(/\s+/).filter(Boolean)
     if (partes.length === 0) return { primeiro_nome: '', inicial_sobrenome: null }
@@ -343,8 +365,7 @@ function CoordenadorConteudo() {
     if (!horarioValidacao.valido) erros.push('horário inválido')
 
     if (erros.length > 0) {
-      setAvisos((prev) => [...prev, erros.join(', ')])
-      setErroCritico(true)
+      // Feedback já é mostrado em tempo real ao lado de cada input; não acumula em Avisos.
       return
     }
 
@@ -778,19 +799,31 @@ function CoordenadorConteudo() {
               <input
                 placeholder="Nome"
                 value={novoNome}
-                onChange={(ev) => setNovoNome(ev.target.value)}
+                onChange={(ev) => {
+                  const v = ev.target.value
+                  setNovoNome(v)
+                  setErroNovoNome(validarCampoManual('nome', v))
+                }}
                 style={estiloInputNovaLinha}
               />
               <input
                 placeholder="Função"
                 value={novoFuncao}
-                onChange={(ev) => setNovoFuncao(ev.target.value)}
+                onChange={(ev) => {
+                  const v = ev.target.value
+                  setNovoFuncao(v)
+                  setErroNovoFuncao(validarCampoManual('funcao', v))
+                }}
                 style={estiloInputNovaLinha}
               />
               <input
                 placeholder="Data (DD/MM/AAAA)"
                 value={novoData}
-                onChange={(ev) => setNovoData(formatarData(ev.target.value, novoData))}
+                onChange={(ev) => {
+                  const v = formatarData(ev.target.value, novoData)
+                  setNovoData(v)
+                  setErroNovoData(validarCampoManual('data', v))
+                }}
                 maxLength={10}
                 inputMode="numeric"
                 style={estiloInputNovaLinha}
@@ -798,12 +831,24 @@ function CoordenadorConteudo() {
               <input
                 placeholder="Horário (HH:MM)"
                 value={novoHorario}
-                onChange={(ev) => setNovoHorario(formatarHorario(ev.target.value, novoHorario))}
+                onChange={(ev) => {
+                  const v = formatarHorario(ev.target.value, novoHorario)
+                  setNovoHorario(v)
+                  setErroNovoHorario(validarCampoManual('horario', v))
+                }}
                 maxLength={5}
                 inputMode="numeric"
                 style={estiloInputNovaLinha}
               />
-              <button onClick={adicionarLinhaManual} style={estiloBotaoAdicionarLinha}>
+              {erroNovoNome && <span style={estiloErroCampo}>{erroNovoNome}</span>}
+              {erroNovoFuncao && <span style={estiloErroCampo}>{erroNovoFuncao}</span>}
+              {erroNovoData && <span style={estiloErroCampo}>{erroNovoData}</span>}
+              {erroNovoHorario && <span style={estiloErroCampo}>{erroNovoHorario}</span>}
+              <button
+                disabled={!!(erroNovoNome || erroNovoFuncao || erroNovoData || erroNovoHorario)}
+                onClick={adicionarLinhaManual}
+                style={estiloBotaoAdicionarLinha}
+              >
                 Adicionar
               </button>
             </div>
@@ -841,6 +886,7 @@ const estiloItem = {
 }
 const estiloBotao = { padding: '8px 16px', fontSize: 14, cursor: 'pointer', background: '#0f62fe', color: '#fff', border: 'none', borderRadius: 6, fontWeight: 500 }
 const estiloErro = { color: '#dc2626', fontSize: 14, marginTop: 8 }
+const estiloErroCampo = { color: '#dc2626', fontSize: 11, marginTop: 2, display: 'block' }
 const estiloImportacao = {
   marginTop: 32, width: '100%', maxWidth: 700, padding: 20, border: '1px solid #e5e5e5',
   borderRadius: 8, background: '#fafafa',
