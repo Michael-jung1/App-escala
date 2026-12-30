@@ -80,11 +80,11 @@ export default function Nav() {
   }, [pathname, router])
 
   async function sair() {
-    const sessaoPar = obterSessaoPar()
-    await supabase.auth.signOut()
-    limparSessaoPar(sessaoPar?.parId || null)
+    // Limpa primeiro o que é local: funciona mesmo sem internet.
+    limparSessaoPar()
+    await supabase.auth.signOut({ scope: 'local' })
     // Limpa cookies de sessão no servidor (SSR) via rota de logout.
-    await fetch('/auth/logout', { method: 'POST' })
+    await fetch('/auth/logout', { method: 'POST' }).catch(() => {})
     router.push('/')
     router.refresh()
   }

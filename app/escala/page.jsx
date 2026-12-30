@@ -19,21 +19,15 @@ export default function Escala() {
   useEffect(() => {
     let montado = true
     async function carregar() {
-      // Garante sessão anônima para que a RPC (role authenticated) não retorne 401.
-      try {
-        await garantirSessaoAnonima()
-      } catch (err) {
-        console.error('[Escala] sessão anônima falhou:', err)
-        if (montado) { setErro('Não foi possível entrar na paróquia. Tente novamente.'); setLoading(false) }
-        return
-      }
-
       const sessao = obterSessaoPar()
       if (!sessao) {
         if (montado) { setLoading(false); setErro('Sessão inválida.') }
         return
       }
       try {
+        // Sem rede, falha aqui e cai no cache.
+        if (!navigator.onLine) throw new Error('offline')
+        await garantirSessaoAnonima()
         const { data, error } = await supabase.rpc('obter_escala_da_paroquia', {
           p_par_id: sessao.parId,
         })
@@ -53,13 +47,13 @@ export default function Escala() {
             horario: e.horario || '',
             funcao: e.funcao || '',
           })))
-          salvarCacheOffline(sessao.parId, dados)
+          salvarCacheOffline(sessao.parId, 'escala', dados)
           setOffline(null)
           setLoading(false)
         }
       } catch {
         // Falha de rede / sem internet: tenta exibir dados do cache offline.
-        const cache = lerCacheOffline(sessao.parId)
+        const cache = lerCacheOffline(sessao.parId, 'escala')
         if (montado && cache?.dados) {
           setEscala(cache.dados.map((e) => ({
             nome: e.nome,
@@ -103,15 +97,15 @@ export default function Escala() {
   return (
     <ParoquiaGate>
       {erro ? <p style={estiloErro}>{erro}</p>
-        : offline && escala.length > 0 ? (
-          <p style={estiloOffline}>
-            Exibindo dados offline (salvos em {formatarSalvoEm(offline.salvoEm)}).
-          </p>
-        )
         : escala.length === 0 ? <p>Sem escalações cadastradas ainda.</p>
           : (
             <main style={estiloCentralizado}>
               <h1>Minha Escala</h1>
+              {offline && (
+                <p style={estiloOffline}>
+                  Exibindo dados offline (salvos em {formatarSalvoEm(offline.salvoEm)}).
+                </p>
+              )}
               <input
                 type="text"
                 placeholder="Buscar por nome ou função"

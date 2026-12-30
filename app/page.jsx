@@ -39,23 +39,33 @@ export default function Home() {
     if (!deviceId) return
     setLoading(true)
     setErro('')
-    // Login anônimo no Supabase Auth para que o usuário não-coordenador
-    // fique como role authenticated (necessário para executar o RPC validar_codigo_paroquia).
-    await garantirSessaoAnonima()
-    const { data, error } = await supabase.rpc('validar_codigo_paroquia', {
-      codigo_plano: codigo,
-      device_id: deviceId,
-    })
-    if (error || !data?.valido) {
-      setErro(error?.message || data?.mensagem || 'Código da paróquia inválido.')
+    // Sem internet, não há como validar o código da paróquia junto ao servidor.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErro('Sem internet. Conecte-se para validar o código da paróquia.')
       setLoading(false)
       return
     }
-    salvarSessaoPar(data.par_id, data.nome || '')
-    setValido(true)
-    setParNome(data.nome || '')
-    setLoading(false)
-    router.push('/escala')
+    try {
+      // Login anônimo no Supabase Auth para que o usuário não-coordenador
+      // fique como role authenticated (necessário para executar o RPC validar_codigo_paroquia).
+      await garantirSessaoAnonima()
+      const { data, error } = await supabase.rpc('validar_codigo_paroquia', {
+        codigo_plano: codigo,
+        device_id: deviceId,
+      })
+      if (error || !data?.valido) {
+        setErro(error?.message || data?.mensagem || 'Código da paróquia inválido.')
+        return
+      }
+      salvarSessaoPar(data.par_id, data.nome || '')
+      setValido(true)
+      setParNome(data.nome || '')
+      router.push('/escala')
+    } catch (err) {
+      setErro(err?.message || 'Não foi possível validar o código da paróquia. Tente novamente.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   if (valido) {

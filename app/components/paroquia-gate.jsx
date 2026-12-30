@@ -38,6 +38,11 @@ export default function ParoquiaGate({ children }) {
         if (montado) { setBloqueado(true); setReady(true) }
         return
       }
+      // Offline com sessão local: libera o cache sem esperar o Supabase.
+      if (!navigator.onLine) {
+        if (montado) setReady(true)
+        return
+      }
       try {
         // Garante sessão anônima para que a RPC (role authenticated) não retorne 401.
         await garantirSessaoAnonima()
@@ -63,14 +68,11 @@ export default function ParoquiaGate({ children }) {
         const { data, error } = await supabase.rpc('par_existe_ativa', {
           p_id: sessao.parId,
         })
-        if (error || !data?.existe) {
-          // Erro de rede com sessão local: não invalida, deixa usar cache offline.
-          // Apenas erro/resposta do servidor (paróquia inexistente ou inativa)
-          // limpa a sessão e redireciona para revalidar.
-          if (error && ehErroDeRede(error) && podeUsarCache(sessao)) {
-            if (montado) { setReady(true); setBloqueado(false); setErro(''); return }
-          }
-          limparSessaoPar(sessao.parId)
+        // Erro (rede, 5xx, projeto pausado) não apaga nada: vai para o catch.
+        if (error) throw error
+        // Só invalida quando o banco responde que a paróquia não está ativa.
+        if (data?.existe === false) {
+          limparSessaoPar()
           if (montado) {
             setReady(true)
             router.replace('/?aviso=revalidar')

@@ -19,21 +19,15 @@ export default function Calendario() {
   useEffect(() => {
     let montado = true
     async function carregar() {
-      // Garante sessão anônima para que a RPC (role authenticated) não retorne 401.
-      try {
-        await garantirSessaoAnonima()
-      } catch (err) {
-        console.error('[Calendario] sessão anônima falhou:', err)
-        if (montado) { setErro('Não foi possível entrar na paróquia. Tente novamente.'); setLoading(false) }
-        return
-      }
-
       const sessao = obterSessaoPar()
       if (!sessao) {
         if (montado) { setLoading(false); setErro('Sessão inválida.') }
         return
       }
       try {
+        // Sem rede, falha aqui e cai no cache.
+        if (!navigator.onLine) throw new Error('offline')
+        await garantirSessaoAnonima()
         const { data, error } = await supabase.rpc('obter_calendario_da_paroquia', {
           p_par_id: sessao.parId,
         })
@@ -51,12 +45,12 @@ export default function Calendario() {
             nome: e.pessoa,
             funcao: e.funcao || '',
           })))
-          salvarCacheOffline(sessao.parId, dados)
+          salvarCacheOffline(sessao.parId, 'calendario', dados)
           setOffline(null)
           setLoading(false)
         }
       } catch {
-        const cache = lerCacheOffline(sessao.parId)
+        const cache = lerCacheOffline(sessao.parId, 'calendario')
         if (montado && cache?.dados) {
           setItems(cache.dados.map((e) => ({
             data: e.data,
