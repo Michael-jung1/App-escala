@@ -50,10 +50,11 @@ function CoordenadorConteudo() {
       .maybeSingle()
     if (!coord) return []
 
-    const { data: vinculos } = await supabase
+    const { data: vinculos, error: vinculosError } = await supabase
       .from('coordenador_igreja')
       .select('igreja_id')
       .eq('coordenador_id', coord.id)
+    if (vinculosError) throw vinculosError
     return (vinculos || []).map((v) => v.igreja_id)
   }
 
@@ -118,6 +119,44 @@ function CoordenadorConteudo() {
   function validarHorario(h) {
     if (!h) return { valido: true, valor: '' }
     return { valido: /^([01]\d|2[0-3]):[0-5]\d$/.test(h), valor: h }
+  }
+
+  // Máscara numérica: permite apenas dígitos, limite de 8 (DDMMAAAA).
+  function formatarData(v) {
+    const d = String(v || '').replace(/\D/g, '').slice(0, 8)
+    if (d.length <= 2) return d
+    if (d.length <= 4) return d.slice(0, 2) + '/' + d.slice(2)
+    return d.slice(0, 2) + '/' + d.slice(2, 4) + '/' + d.slice(4)
+  }
+
+  // Máscara numérica: permite apenas dígitos, limite de 4 (HHMM).
+  function formatarHorario(v) {
+    const h = String(v || '').replace(/\D/g, '').slice(0, 4)
+    if (h.length <= 2) return h
+    return h.slice(0, 2) + ':' + h.slice(2)
+  }
+
+  function validarCamposLinha(l) {
+    const dataValidacao = parsearDataValida(l.data)
+    const horarioValidacao = validarHorario(l.horario)
+    const erros = []
+    if (!l.nome) erros.push('nome ausente')
+    if (!l.funcao) erros.push('função ausente')
+    if (!dataValidacao.valido) erros.push(`data inválida: "${l.data}"`)
+    if (!horarioValidacao.valido) erros.push(`horário inválido: "${l.horario}"`)
+    return { iso: dataValidacao.iso, valido: erros.length === 0, erros }
+  }
+
+  function revalidarLinha(i, campo, valor) {
+    setPreview((prev) =>
+      prev.map((x, j) => {
+        if (j !== i) return x
+        const novo = { ...x, [campo]: valor }
+        const v = validarCamposLinha(novo)
+        return { ...novo, ...v }
+      })
+    )
+    setErroCritico((prev) => prev.some((x) => !x.valido))
   }
 
   function separarNome(nomeCompleto) {
@@ -575,11 +614,11 @@ function CoordenadorConteudo() {
                         <input
                           value={l.data}
                           onChange={(ev) => {
-                            const v = ev.target.value
-                            setPreview((prev) =>
-                              prev.map((x, j) => (j === i ? { ...x, data: v } : x))
-                            )
+                            revalidarLinha(i, 'data', formatarData(ev.target.value))
                           }}
+                          maxLength={10}
+                          inputMode="numeric"
+                          placeholder="DD/MM/AAAA"
                           style={estiloInputEdicao}
                         />
                       ) : (
@@ -591,11 +630,11 @@ function CoordenadorConteudo() {
                         <input
                           value={l.horario}
                           onChange={(ev) => {
-                            const v = ev.target.value
-                            setPreview((prev) =>
-                              prev.map((x, j) => (j === i ? { ...x, horario: v } : x))
-                            )
+                            revalidarLinha(i, 'horario', formatarHorario(ev.target.value))
                           }}
+                          maxLength={5}
+                          inputMode="numeric"
+                          placeholder="HH:MM"
                           style={estiloInputEdicao}
                         />
                       ) : (
@@ -659,6 +698,12 @@ function CoordenadorConteudo() {
                             Editar
                           </button>
                           <button
+                            onClick={() => editarLinha(i, 'funcao')}
+                            style={estiloBotaoAcao}
+                          >
+                            Editar função
+                          </button>
+                          <button
                             onClick={() => removerLinha(i)}
                             style={{ ...estiloBotaoAcao, background: '#dc2626' }}
                           >
@@ -700,13 +745,17 @@ function CoordenadorConteudo() {
               <input
                 placeholder="Data (DD/MM/AAAA)"
                 value={novoData}
-                onChange={(ev) => setNovoData(ev.target.value)}
+                onChange={(ev) => setNovoData(formatarData(ev.target.value))}
+                maxLength={10}
+                inputMode="numeric"
                 style={estiloInputNovaLinha}
               />
               <input
                 placeholder="Horário (HH:MM)"
                 value={novoHorario}
-                onChange={(ev) => setNovoHorario(ev.target.value)}
+                onChange={(ev) => setNovoHorario(formatarHorario(ev.target.value))}
+                maxLength={5}
+                inputMode="numeric"
                 style={estiloInputNovaLinha}
               />
               <button onClick={adicionarLinhaManual} style={estiloBotaoAdicionarLinha}>
