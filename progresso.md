@@ -6,8 +6,8 @@ PWA Next.js 14 + Supabase (PostgreSQL + Auth + RLS), hospedado na Vercel (free).
 ## Estado atual
 - Branch `feat/web-pwa-supabase-pr` em `f906ca46`, build `npm run build` verde. Diff vs `origin/main`: 44 arquivos (apenas web/Supabase/docs), zero Android.
 - Commits na branch: 76379860 (isola PWA/Supabase/docs em branch limpa), d5875af3 (403 coordenador_igreja, edita função, máscaras data/horário), 2ad8ec46 (bloqueia data/horário impossíveis na digitação, impede salvar linha inválida), 79bfa527 (valida campos manuais em tempo real, remove avisos presos), f906ca46 (corrige igreja do período, permite criar rascunho).
-- Supabase: schema.sql + RPC validar_codigo_paroquia aplicados e testados; migrações 002 → 005 validadas no projeto de teste (40 casos, 0 falhas); `006_fix_coordenador_igreja.sql` criada (idempotente: grant SELECT + RLS policy `coordenador_igreja_own_links`).
-- Etapa 2 concluída: login/logout coordenador `@supabase/ssr`, middleware.js auth-gate em /coordenador, CoordenadorGate exige linha em coordenadores, Nav Entrar/Sair. Build ✅.
+- Supabase: schema.sql + RPC validar_codigo_paroquia aplicados e testados; migrações 002 → 005 validadas no projeto de teste (40 casos, 0 falhas); `006_fix_coordenador_igreja_select.sql` criada e testada no Supabase de teste (idempotente: grant SELECT + RLS policy `coordenador_igreja_own_links`), não aplicada no real.
+- Etapa 2 concluída até `f906ca46`: login/logout coordenador `@supabase/ssr`, middleware.js auth-gate em /coordenador, CoordenadorGate exige linha em coordenadores, Nav Entrar/Sair; fluxo de importação CSV com prévia, criação de período rascunho, validação de campos em tempo real e publicação atômica. Build ✅.
 - `limparSessaoPar` limpa todos os caches `escala_offline_*` (não só o da paróquia atual).
 
 ## Em andamento
@@ -21,9 +21,9 @@ PWA Next.js 14 + Supabase (PostgreSQL + Auth + RLS), hospedado na Vercel (free).
 - Bug menor separado: app grava inicial já com ponto (`S.`) e schema.sql adiciona outro em `nome_exibicao`, resultando em `S..`.
 
 ## Próximos 3 passos
-1. Atualizar docs (concluido, historico, decisoes, licoes) e commitar sem push.
-2. Testar visão de membro em aba anônima.
-3. Decidir com o piloto sobre PR #3 ready for review e migrações no Supabase de teste.
+1. (feito) Atualizar docs e commitar sem push.
+2. Testar visão de membro em aba anônima (/escala, /calendario, múltiplas pessoas + horário, modo Offline, Logout validando limpeza cache escala_offline_*).
+3. Decidir com o piloto sobre PR #3 ready for review e migrações 002-006 no Supabase de teste.
 
 ## Decisões e avisos
 - `.env.local` não é commitado (segredo).
@@ -34,6 +34,6 @@ PWA Next.js 14 + Supabase (PostgreSQL + Auth + RLS), hospedado na Vercel (free).
 - `limparSessaoPar` limpa todos os caches `escala_offline_*`.
 
 ## Histórico
-- 2026-12-30: PWA/Supabase separado em branch `feat/web-pwa-supabase-pr` a partir de `origin/main` (44 arquivos, zero Android); migração 006 criada; corrigidos 403 em coordenador_igreja, salvamento silencioso, edição de função, máscaras data/horário impossíveis e validação em tempo real; Draft PR #3 aberto.
+- 2026-12-30: PWA/Supabase separado em branch `feat/web-pwa-supabase-pr` a partir de `origin/main` (44 arquivos, zero Android); migração `006_fix_coordenador_igreja_select.sql` criada e testada no Supabase de teste; corrigidos 403 em coordenador_igreja, salvamento silencioso, edição de função, máscaras data/horário impossíveis e validação em tempo real; etapa 2 concluída (auth coordenador, importação CSV com prévia, período rascunho, publicação atômica) até `f906ca46`; Draft PR #3 aberto.
 - 2026-12-29: Item 8 (documentação) — atualizado README.md, docs/arquitetura.md, docs/STATUS.md, CLAUDE.md e progresso.md com os 8 itens concluídos.
 - 2026-12-28: Etapa 2 (auth coordenador) implementada; teste RLS reescrito; correção bug chave `senha`→`password` no login; build verde.

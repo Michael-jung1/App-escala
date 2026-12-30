@@ -22,7 +22,7 @@
 5. `42bc3ba7` feat(pwa): salva última escala no localStorage para leitura offline — CONCLUÍDA
 6. Item 6 (escala múltipla) — CONCLUÍDA (mesmos commits acima)
 7. Item 7 (funcionalidades: busca/destaque/calendário/importação/offline) — CONCLUÍDA (mesmos commits acima)
-8. Item 8 (documentação) — EM ANDAMENTO (este plano)
+8. Item 8 (documentação) — CONCLUÍDA (2026-12-30)
 
 ## Entregas concluídas
 - Itens 1 a 7 da entrega 1 (infra Supabase) na branch `backup-notebook-2026`

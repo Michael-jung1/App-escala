@@ -100,6 +100,7 @@
 
 ### 2026-12-30
 - **Separação web/PWA em branch limpa**: `feat/web-pwa-supabase-pr` a partir de `origin/main`; 44 arquivos (web + Supabase + docs), zero Android; Draft PR #3 aberto.
-- **Migração 006 criada**: `supabase/migrations/006_fix_coordenador_igreja.sql` — grant SELECT + RLS policy `coordenador_igreja_own_links`, idempotente, corrige 403 sem alterar 002-005.
+- **Etapa 2 concluída (até `f906ca46`)**: auth coordenador (login/logout `@supabase/ssr`, auth-gate `middleware.js` em `/coordenador`, `CoordenadorGate`, `Nav` Entrar/Sair) + fluxo de importação CSV com prévia, criação de período rascunho, validação de campos em tempo real e publicação atômica; build ✅.
+- **Migração 006 criada e testada**: `supabase/migrations/006_fix_coordenador_igreja_select.sql` — grant SELECT + RLS policy `coordenador_igreja_own_links`, idempotente, corrige 403 sem alterar 002-005; testada no Supabase de teste, não aplicada no real.
 - **Correções painel coordenador**: `app/coordenador/page.jsx` — erro de vínculo de igreja exibido, edição de função, máscaras data/horário com rejeição por dígito, botão Adicionar desabilitado em linha inválida, validação em tempo real dos campos manuais.
 - **Limpeza cache offline global**: `lib/auth.js` — `limparSessaoPar` limpa todos os `escala_offline_*`.
